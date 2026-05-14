@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { storeReasoningTrace } from "./storage.js";
 
 const client = new OpenAI({
   baseURL: "https://router-api.0g.ai/v1",
@@ -9,6 +10,7 @@ export interface AgentDecision {
   action: "BUY" | "SELL" | "HOLD";
   confidence: number;
   reasoning: string;
+  storageCid?: string;
 }
 
 const SYSTEM_PROMPTS = {
@@ -28,11 +30,20 @@ async function queryAgent(systemPrompt: string, marketData: string): Promise<Age
   });
 
   const text = res.choices[0]?.message?.content || '{"action":"HOLD","confidence":50,"reasoning":"No response"}';
+  let decision: AgentDecision;
   try {
-    return JSON.parse(text);
+    decision = JSON.parse(text);
   } catch {
-    return { action: "HOLD", confidence: 50, reasoning: text };
+    decision = { action: "HOLD", confidence: 50, reasoning: text };
   }
+
+  try {
+    decision.storageCid = await storeReasoningTrace(decision.reasoning);
+  } catch (e) {
+    console.error("0G Storage upload failed:", e);
+  }
+
+  return decision;
 }
 
 export async function runAllAgents(marketData: string): Promise<{ name: string; decision: AgentDecision }[]> {

@@ -4,6 +4,12 @@
 
 **Track 2: Agentic Trading Arena (Verifiable Finance)**
 
+## Deployed Contract
+
+| Contract | Address | Network |
+|----------|---------|---------|
+| **ConsensusVault** | [`0x66015f57ea89249285516bd9f48567c02654230a`](https://chainscan-galileo.0g.ai/address/0x66015f57ea89249285516bd9f48567c02654230a) | 0G Galileo Testnet |
+
 ---
 
 ## Why SealedTrade?
@@ -118,12 +124,24 @@ curl http://localhost:3001/performance
 
 ---
 
+## Faucet & Testing
+
+- **0G Galileo Faucet**: https://faucet.0g.ai
+- **Chain ID**: 16602
+- **RPC**: https://evmrpc-galileo.0g.ai
+- **Explorer**: https://chainscan-galileo.0g.ai
+
+Get testnet tokens from the faucet, then interact with the deployed ConsensusVault at [`0x66015f57ea89249285516bd9f48567c02654230a`](https://chainscan-galileo.0g.ai/address/0x66015f57ea89249285516bd9f48567c02654230a).
+
+---
+
 ## Repository Layout
 
 ```
 packages/
   contracts/     Foundry - ConsensusVault (votes, consensus, PnL)
   backend/       Hono API - agent orchestration, 0G Compute calls, on-chain settlement
+  frontend/      Next.js dashboard - live consensus rounds, agent performance
 ```
 
 ---
