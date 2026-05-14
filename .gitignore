@@ -1,0 +1,20 @@
+node_modules/
+.next/
+out/
+dist/
+build/
+.env
+.env.local
+*.log
+.DS_Store
+cache/
+broadcast/
+# Research/planning files (not for judges)
+research/
+progress/
+*.har
+submission-cookies.json
+# Internal docs
+BUILD-PIPELINE.md
+DEPLOY-STATUS.md
+CRITIC-*.md
