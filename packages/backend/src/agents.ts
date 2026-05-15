@@ -2,8 +2,14 @@ import OpenAI from "openai";
 import { ethers } from "ethers";
 import { storeReasoningTrace } from "./storage.js";
 
+// 0G's proprietary model (shipped May 14, 2026) - trained end-to-end on 0G Compute via DiLoCoX
+const MODEL = process.env.MODEL || "0GM-1.0-35B-A3B";
+const BASE_URL = process.env.PRIVATE_COMPUTER_URL || "https://router-api.0g.ai/v1";
+const FALLBACK_URL = "https://router-api-testnet.integratenetwork.work/v1";
+const FALLBACK_MODEL = "qwen/qwen-2.5-7b-instruct";
+
 const client = new OpenAI({
-  baseURL: process.env.PRIVATE_COMPUTER_URL || "https://router-api-testnet.integratenetwork.work/v1",
+  baseURL: BASE_URL,
   apiKey: process.env.ZG_COMPUTE_API_KEY || "",
 });
 
@@ -89,7 +95,7 @@ export async function analyzeDisagreement(decisions: { name: AgentName; decision
   const analysisPrompt = decisions.map((d) => `${AGENT_META[d.name].label} (${AGENT_META[d.name].strategy}): ${d.decision.action} at ${d.decision.confidence}% - ${d.decision.analysis}`).join("\n");
 
   try {
-    const model = process.env.MODEL || "qwen/qwen-2.5-7b-instruct";
+    const model = MODEL;
     const res = await client.chat.completions.create({
       model,
       messages: [
@@ -242,7 +248,7 @@ export const AGENT_META: Record<AgentName, { label: string; strategy: string; co
 export async function queryAgent(name: AgentName, marketData: string): Promise<{ decision: AgentDecision; proof: VerificationProof }> {
   const historyPrompt = getTradeHistoryPrompt(name);
   const evolutionPrompt = promptAdditions[name] || "";
-  const model = process.env.MODEL || "qwen/qwen-2.5-7b-instruct";
+  const model = MODEL;
   const fullPrompt = `Current market snapshot:\n${marketData}`;
   const res = await client.chat.completions.create({
     model,

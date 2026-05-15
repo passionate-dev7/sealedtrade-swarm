@@ -4,6 +4,8 @@
 
 **Track 2: Agentic Trading Arena (Verifiable Finance)**
 
+> Uses **0GM-1.0-35B-A3B** - 0G's proprietary MoE model trained end-to-end on 0G Compute Network via DiLoCoX (shipped May 14, 2026)
+
 ## What Makes This Different
 
 - **Unlike single-agent trading bots**, SealedTrade requires consensus. No single agent can move funds - 2/3 supermajority with 70%+ confidence is mandatory.
