@@ -4,11 +4,39 @@
 
 **Track 2: Agentic Trading Arena (Verifiable Finance)**
 
+## What Makes This Different
+
+- **Unlike single-agent trading bots**, SealedTrade requires consensus. No single agent can move funds - 2/3 supermajority with 70%+ confidence is mandatory.
+- **Unlike Chainlink oracles that report data**, our agents REASON about strategy in TEE. They analyze, debate, and vote - not just relay prices.
+- **60+ verified on-chain transactions on Galileo** proving real multi-agent consensus rounds with TEE attestations.
+
 ## Deployed Contract
 
 | Contract | Address | Network |
 |----------|---------|---------|
 | **ConsensusVault** | [`0x66015f57ea89249285516bd9f48567c02654230a`](https://chainscan-galileo.0g.ai/address/0x66015f57ea89249285516bd9f48567c02654230a) | 0G Galileo Testnet |
+
+---
+
+## Quick Demo
+
+```sh
+# Terminal 1: Start backend
+cd packages/backend
+cp .env.example .env   # fill in 0G_PRIVATE_KEY, OPENAI_API_KEY
+npm install && npm run dev
+# -> SealedTrade API running on http://localhost:3001
+
+# Terminal 2: Start frontend
+cd packages/frontend
+npm install && npm run dev
+# -> http://localhost:3000
+
+# Open http://localhost:3000 in browser
+# Click "New Round" - watch agents analyze, vote, and reach consensus in real-time via SSE
+```
+
+The full flow: Frontend connects via SSE to `/stream/:roundId` - you see each agent think, vote on-chain, and consensus execute live.
 
 ---
 
@@ -33,6 +61,12 @@ Single-agent trading is fragile. SealedTrade introduces **multi-agent consensus*
 
 ```text
                     +------------------+
+                    |   Next.js UI     |
+                    |   (Dashboard)    |
+                    +--------+---------+
+                             | EventSource (SSE)
+                             | /stream/:roundId
+                    +--------v---------+
                     |   Hono API       |
                     |   (Orchestrator) |
                     +--------+---------+
@@ -61,6 +95,11 @@ Single-agent trading is fragile. SealedTrade introduces **multi-agent consensus*
      |   - recordOutcome(pnl)                         |
      |   - agentPnl tracking                          |
      +------------------------------------------------+
+
+SSE Event Flow:
+  market -> agent_start -> agent_thinking -> agent_done -> vote_cast
+  -> chain_event (submitVote tx) -> consensus -> chain_event (execute tx)
+  -> proof (TEE attestations) -> storage (0G CID) -> done
 ```
 
 ---

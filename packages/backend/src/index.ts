@@ -47,6 +47,9 @@ function updateLeaderboard(decisions: { name: AgentName; decision: AgentDecision
   }
 }
 
+// Health check
+app.get("/", (c) => c.json({ status: "ok", round: roundHistory.length, agents: 3 }));
+
 app.post("/round/create", async (c) => {
   const { marketData } = await c.req.json();
   const roundId = await createRound(marketData);
@@ -120,7 +123,13 @@ app.get("/stream/:roundId", (c) => {
       await new Promise((r) => setTimeout(r, 500));
       await stream.writeSSE({ data: JSON.stringify({ type: "agent_thinking", agent: name }), event: "agent" });
 
-      const decision = await queryAgent(name, marketData);
+      let decision: AgentDecision;
+      try {
+        decision = await queryAgent(name, marketData);
+      } catch (err: any) {
+        decision = { action: "HOLD", confidence: 50, reasoning: `Agent error: ${err.message}`, signals: [], analysis: "Failed to analyze" };
+        await stream.writeSSE({ data: JSON.stringify({ type: "agent_error", agent: name, error: err.message }), event: "agent" });
+      }
       decisions.push({ name, decision });
 
       await stream.writeSSE({ data: JSON.stringify({ type: "agent_done", agent: name, decision }), event: "agent" });

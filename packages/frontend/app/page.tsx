@@ -42,6 +42,7 @@ export default function Dashboard() {
   const [agentPerf, setAgentPerf] = useState<AgentPerf[]>([]);
   const [leaderboardData, setLeaderboardData] = useState<LeaderboardEntry[]>([]);
   const [proof, setProof] = useState<ProofEvent | null>(null);
+  const [connected, setConnected] = useState<boolean | null>(null);
   const esRef = useRef<EventSource | null>(null);
 
   const { data: currentRound } = useReadContract({ address: VAULT_ADDRESS as `0x${string}`, abi: VAULT_ABI, functionName: "currentRound" });
@@ -56,6 +57,14 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => { fetchHistory(); fetchAgents(); }, [fetchHistory, fetchAgents]);
+
+  // Check backend connectivity
+  useEffect(() => {
+    const check = () => fetch(`${API}/`).then(() => setConnected(true)).catch(() => setConnected(false));
+    check();
+    const iv = setInterval(check, 10000);
+    return () => clearInterval(iv);
+  }, []);
 
   const startRound = useCallback(() => {
     setRunning(true);
@@ -118,12 +127,18 @@ export default function Dashboard() {
           <span className="text-[10px] text-zinc-500">Round #{currentRound?.toString() || roundId}</span>
         </div>
         <div className="flex items-center gap-3">
+          <span className={`w-2 h-2 rounded-full ${connected === true ? "bg-emerald-500" : connected === false ? "bg-red-500" : "bg-zinc-600"}`} title={connected ? "Connected" : "Disconnected"} />
           <Timestamp />
           <ConnectButton showBalance={false} chainStatus="icon" accountStatus="address" />
         </div>
       </header>
 
       {/* Market Strip */}
+      {connected === false && (
+        <div className="px-4 py-2 bg-red-950/50 border-b border-red-900 text-[11px] text-red-400">
+          Backend offline - start with: <code className="text-red-300">cd packages/backend && npm run dev</code>
+        </div>
+      )}
       <div className="flex items-center gap-6 px-4 py-1.5 border-b border-zinc-800 bg-zinc-900/40 text-[11px] shrink-0">
         <span className="text-zinc-500">ETH/USD</span>
         {parsedMarket ? (
