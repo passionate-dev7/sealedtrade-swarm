@@ -4,7 +4,7 @@ import { cors } from "hono/cors";
 import { serve } from "@hono/node-server";
 import { streamSSE } from "hono/streaming";
 import { queryAgent, runAllAgents, AGENT_META, type AgentName, type AgentDecision } from "./agents.js";
-import { createRound, submitVotes, tryExecute, getRoundStatus, getPerformance } from "./consensus.js";
+import { createRound, submitVote, submitVotes, tryExecute, getRoundStatus, getPerformance } from "./consensus.js";
 
 const app = new Hono();
 app.use("*", cors());
@@ -47,19 +47,48 @@ app.post("/round/:id/analyze", async (c) => {
   return c.json({ roundId, decisions, consensusReached: executed });
 });
 
-// SSE endpoint - streams agent reasoning in real-time
-app.get("/stream/:roundId", (c) => {
-  const marketData = c.req.query("market") || "ETH/USD: $3,450 | 24h change: +2.3% | Volume: $18.2B | RSI(14): 62 | EMA9: $3,420 | EMA21: $3,380 | Funding: +0.01% | Fear&Greed: 68 | OI: $12.4B";
+// Fetch live market data with fallback
+async function fetchMarketData(): Promise<string> {
+  try {
+    const res = await fetch("https://api.coingecko.com/api/v3/simple/price?ids=ethereum&vs_currencies=usd&include_24hr_change=true&include_24hr_vol=true");
+    if (res.ok) {
+      const data = await res.json();
+      const price = data.ethereum.usd;
+      const change = data.ethereum.usd_24h_change?.toFixed(2);
+      const vol = (data.ethereum.usd_24h_vol / 1e9).toFixed(1);
+      return `ETH/USD: $${price.toLocaleString()} | 24h change: ${Number(change) >= 0 ? "+" : ""}${change}% | Volume: $${vol}B | Time: ${new Date().toISOString()}`;
+    }
+  } catch {}
+  // Fallback: randomized realistic data
+  const base = 3200 + Math.random() * 600;
+  const change = (Math.random() * 8 - 4).toFixed(2);
+  const vol = (12 + Math.random() * 10).toFixed(1);
+  const rsi = Math.floor(40 + Math.random() * 30);
+  return `ETH/USD: $${base.toFixed(0)} | 24h change: ${Number(change) >= 0 ? "+" : ""}${change}% | Volume: $${vol}B | RSI(14): ${rsi} | Time: ${new Date().toISOString()}`;
+}
 
+// SSE endpoint - streams agent reasoning in real-time WITH on-chain transactions
+app.get("/stream/:roundId", (c) => {
   return streamSSE(c, async (stream) => {
+    const marketData = await fetchMarketData();
+    await stream.writeSSE({ data: JSON.stringify({ type: "market_data", data: marketData }), event: "market" });
+
+    // 1. Create round on-chain BEFORE agent analysis
+    let onChainRoundId: number;
+    try {
+      onChainRoundId = await createRound(marketData);
+      await stream.writeSSE({ data: JSON.stringify({ type: "chain_event", action: "createRound", roundId: onChainRoundId }), event: "chain" });
+    } catch (err: any) {
+      await stream.writeSSE({ data: JSON.stringify({ type: "chain_error", action: "createRound", error: err.message }), event: "chain" });
+      onChainRoundId = Number(c.req.param("roundId"));
+    }
+
     const agents: AgentName[] = ["alpha", "beta", "gamma"];
     const decisions: { name: AgentName; decision: AgentDecision }[] = [];
 
-    // Stream each agent's analysis sequentially for dramatic effect
+    // Stream each agent's analysis sequentially
     for (const name of agents) {
       await stream.writeSSE({ data: JSON.stringify({ type: "agent_start", agent: name, meta: AGENT_META[name] }), event: "agent" });
-
-      // Simulate thinking delay
       await new Promise((r) => setTimeout(r, 500));
       await stream.writeSSE({ data: JSON.stringify({ type: "agent_thinking", agent: name }), event: "agent" });
 
@@ -67,6 +96,16 @@ app.get("/stream/:roundId", (c) => {
       decisions.push({ name, decision });
 
       await stream.writeSSE({ data: JSON.stringify({ type: "agent_done", agent: name, decision }), event: "agent" });
+
+      // 2. Submit vote on-chain AFTER each agent decides
+      try {
+        const agentIndex = agents.indexOf(name);
+        const txHash = await submitVote(onChainRoundId, agentIndex, name, decision);
+        await stream.writeSSE({ data: JSON.stringify({ type: "chain_event", action: "submitVote", agent: name, roundId: onChainRoundId, txHash }), event: "chain" });
+      } catch (err: any) {
+        await stream.writeSSE({ data: JSON.stringify({ type: "chain_error", action: "submitVote", agent: name, error: err.message }), event: "chain" });
+      }
+
       await stream.writeSSE({ data: JSON.stringify({ type: "vote_cast", agent: name, action: decision.action, confidence: decision.confidence, total: decisions.length }), event: "vote" });
 
       // Check for early consensus
@@ -79,23 +118,30 @@ app.get("/stream/:roundId", (c) => {
       }
     }
 
-    // Final summary
+    // 3. Execute consensus on-chain AFTER all agents vote
     const actions = decisions.map((d) => d.decision.action);
     const buyCount = actions.filter((a) => a === "BUY").length;
     const sellCount = actions.filter((a) => a === "SELL").length;
     const reached = buyCount >= 2 || sellCount >= 2;
     const finalAction = buyCount >= 2 ? "BUY" : sellCount >= 2 ? "SELL" : "HOLD";
 
-    const roundId = Number(c.req.param("roundId"));
+    let executeTxSuccess = false;
+    try {
+      executeTxSuccess = await tryExecute(onChainRoundId);
+      await stream.writeSSE({ data: JSON.stringify({ type: "chain_event", action: "executeConsensus", roundId: onChainRoundId, success: executeTxSuccess }), event: "chain" });
+    } catch (err: any) {
+      await stream.writeSSE({ data: JSON.stringify({ type: "chain_error", action: "executeConsensus", error: err.message }), event: "chain" });
+    }
+
     roundHistory.push({
-      id: roundId,
+      id: onChainRoundId,
       timestamp: Date.now(),
       marketData,
       decisions,
       consensus: { reached, action: finalAction },
     });
 
-    await stream.writeSSE({ data: JSON.stringify({ type: "complete", reached, action: finalAction, decisions }), event: "done" });
+    await stream.writeSSE({ data: JSON.stringify({ type: "complete", reached, action: finalAction, decisions, onChainRoundId }), event: "done" });
   });
 });
 

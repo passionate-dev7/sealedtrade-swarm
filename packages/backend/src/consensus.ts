@@ -49,6 +49,15 @@ export async function submitVotes(roundId: number, decisions: { name: string; de
   await Promise.all(txs);
 }
 
+export async function submitVote(roundId: number, agentIndex: number, name: string, decision: AgentDecision) {
+  const wallets = getAgentWallets();
+  const contract = getContract(wallets[agentIndex]);
+  const attestation = ethers.keccak256(ethers.toUtf8Bytes(`${name}-${roundId}-${Date.now()}`));
+  const tx = await contract.submitVote(roundId, ACTION_MAP[decision.action], decision.confidence, attestation);
+  await tx.wait();
+  return tx.hash;
+}
+
 export async function tryExecute(roundId: number): Promise<boolean> {
   const provider = getProvider();
   const owner = new ethers.Wallet(process.env.DEPLOYER_PRIVATE_KEY!, provider);
