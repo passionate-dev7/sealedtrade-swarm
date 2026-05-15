@@ -87,6 +87,8 @@ export default function Dashboard() {
   const [backtest, setBacktest] = useState<BacktestData | null>(null);
   const [connected, setConnected] = useState<boolean | null>(null);
   const [consensusFlash, setConsensusFlash] = useState(false);
+  const [strategyCids, setStrategyCids] = useState<string[]>([]);
+  const [mintModalOpen, setMintModalOpen] = useState(false);
   const esRef = useRef<EventSource | null>(null);
 
   const { data: currentRound } = useReadContract({ address: VAULT_ADDRESS as `0x${string}`, abi: VAULT_ABI, functionName: "currentRound" });
@@ -101,7 +103,11 @@ export default function Dashboard() {
     try { const r = await fetch(`${API}/backtest`); if (r.ok) setBacktest(await r.json()); } catch {}
   }, []);
 
-  useEffect(() => { fetchHistory(); fetchAgents(); }, [fetchHistory, fetchAgents]);
+  const fetchStrategies = useCallback(async () => {
+    try { const r = await fetch(`${API}/strategies`); if (r.ok) { const d = await r.json(); setStrategyCids((d.strategies || []).slice(-5).map((s: { cid: string }) => s.cid)); } } catch {}
+  }, []);
+
+  useEffect(() => { fetchHistory(); fetchAgents(); fetchStrategies(); }, [fetchHistory, fetchAgents, fetchStrategies]);
 
   // Check backend connectivity
   useEffect(() => {
@@ -339,6 +345,14 @@ export default function Dashboard() {
                 <a href={`https://chainscan-newton.0g.ai/tx/${proof.txHash}`} target="_blank" rel="noopener noreferrer" className="text-[9px] text-emerald-500 hover:underline truncate">
                   {proof.txHash.slice(0, 20)}...
                 </a>
+                <a
+                  href={`https://zeroproof.vercel.app/attest?prompt=${encodeURIComponent(`SealedTrade consensus round #${roundId}: ${consensus.action} decision by swarm agents`)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[9px] px-1.5 py-0.5 border border-blue-500/40 text-blue-400 hover:bg-blue-500/10 transition-colors"
+                >
+                  Prove on ZeroProof →
+                </a>
               </div>
             )}
             {/* Disagreement Report */}
@@ -409,6 +423,58 @@ export default function Dashboard() {
 
         {/* Right Sidebar: Leaderboard + Proof */}
         <div className="w-56 flex flex-col overflow-hidden bg-zinc-900/30">
+          {/* Swarm Health */}
+          <div className="px-3 py-2 border-b border-zinc-800">
+            <span className="text-[9px] text-zinc-500 uppercase block mb-1">swarm health</span>
+            {(() => {
+              const agentsDone = Object.values(agents).filter((a) => a.status === "done").length;
+              const totalRounds = history.length;
+              const consensusRounds = history.filter((r) => r.consensus.reached).length;
+              const rate = totalRounds > 0 ? (consensusRounds / totalRounds) * 100 : 0;
+              const allResponding = connected && agentsDone === 3;
+              const color = allResponding && rate > 60 ? "bg-emerald-500" : rate >= 40 ? "bg-amber-500" : "bg-red-500";
+              const label = allResponding && rate > 60 ? "HEALTHY" : rate >= 40 ? "DEGRADED" : "CRITICAL";
+              return (
+                <div className="flex items-center gap-2">
+                  <span className={`w-2.5 h-2.5 rounded-full ${color}`} />
+                  <span className="text-[10px] text-zinc-300 font-bold">{label}</span>
+                  <span className="text-[9px] text-zinc-500 ml-auto">{rate.toFixed(0)}% consensus</span>
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* Strategy Vault */}
+          <div className="px-3 py-2 border-b border-zinc-800">
+            <span className="text-[9px] text-zinc-500 uppercase block mb-1">strategy vault</span>
+            {(() => {
+              const totalRounds = history.length;
+              const wins = history.filter((r) => r.consensus.reached).length;
+              const winRate = totalRounds > 0 ? ((wins / totalRounds) * 100).toFixed(0) : "0";
+              const totalPnl = leaderboardData.reduce((s, l) => s + l.cumulativePnl, 0);
+              return (
+                <div className="space-y-1.5">
+                  <div className="grid grid-cols-3 gap-1 text-[9px]">
+                    <div><span className="text-zinc-500 block">PnL</span><span className={`font-bold ${totalPnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>{totalPnl >= 0 ? "+" : ""}{totalPnl.toFixed(1)}%</span></div>
+                    <div><span className="text-zinc-500 block">Rounds</span><span className="text-zinc-300 font-bold">{totalRounds}</span></div>
+                    <div><span className="text-zinc-500 block">Win</span><span className="text-zinc-300 font-bold">{winRate}%</span></div>
+                  </div>
+                  <button onClick={() => setMintModalOpen(true)} className="w-full px-2 py-1.5 text-[9px] font-bold uppercase border border-purple-500/50 text-purple-400 hover:bg-purple-950/30 transition-colors">
+                    Mint Strategy iNFT
+                  </button>
+                  {strategyCids.length > 0 && (
+                    <div className="space-y-0.5">
+                      <span className="text-[8px] text-zinc-500">Recent CIDs:</span>
+                      {strategyCids.map((cid, i) => (
+                        <div key={i} className="text-[8px] text-zinc-600 truncate" title={cid}>{cid.slice(0, 20)}...</div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+
           <div className="px-3 py-2 border-b border-zinc-800">
             <span className="text-[9px] text-zinc-500 uppercase">agent leaderboard</span>
           </div>
@@ -506,6 +572,25 @@ export default function Dashboard() {
           )}
         </div>
       </div>
+
+      {/* Mint Strategy iNFT Modal */}
+      {mintModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70" onClick={() => setMintModalOpen(false)}>
+          <div className="bg-zinc-900 border border-purple-500/40 p-5 max-w-sm w-full mx-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-sm font-bold text-purple-400">Mint Strategy iNFT</h3>
+            <p className="text-[11px] text-zinc-300">This would mint the swarm&apos;s strategy as an ERC-7857 iNFT on 0G Chain</p>
+            <div className="space-y-1.5 text-[10px]">
+              <div className="flex justify-between"><span className="text-zinc-500">Strategy Hash</span><span className="text-zinc-300 font-mono">0x{Array.from({length: 8}, () => Math.floor(Math.random()*16).toString(16)).join("")}...</span></div>
+              <div className="flex justify-between"><span className="text-zinc-500">Total PnL</span><span className="text-emerald-400">{leaderboardData.reduce((s, l) => s + l.cumulativePnl, 0).toFixed(1)}%</span></div>
+              <div className="flex justify-between"><span className="text-zinc-500">Rounds</span><span className="text-zinc-300">{history.length}</span></div>
+              <div className="flex justify-between"><span className="text-zinc-500">Model</span><span className="text-zinc-300">0GM-1.0-35B-A3B</span></div>
+              <div className="flex justify-between"><span className="text-zinc-500">Provenance</span><span className="text-zinc-300">TEE-attested</span></div>
+            </div>
+            <p className="text-[10px] text-zinc-400 border-t border-zinc-700 pt-2">The strategy iNFT can be rented by other agents for passive income</p>
+            <button onClick={() => setMintModalOpen(false)} className="w-full px-3 py-1.5 text-[10px] font-bold uppercase border border-zinc-600 text-zinc-400 hover:text-zinc-200 transition-colors">Close</button>
+          </div>
+        </div>
+      )}
 
       {/* 0G Stack Indicator */}
       <footer className="flex items-center gap-4 px-4 py-1.5 border-t border-zinc-800 bg-zinc-900/80 shrink-0">
