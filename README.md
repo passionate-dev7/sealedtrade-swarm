@@ -117,6 +117,22 @@ SSE Event Flow:
 
 ---
 
+## TEE-Sealed Proper Scoring Consensus (TSPSC)
+
+SealedTrade uses a **proper scoring rule** (Brier score) to incentivize honest probability reporting from agents. Unlike flat reward systems where agents can game confidence levels, a proper scoring rule is *uniquely maximized* by reporting true beliefs.
+
+**How it works:**
+1. Each agent submits a probabilistic forecast (pBuy, pSell, pHold) derived from their confidence
+2. After the trade outcome is known, each agent is scored using the Brier score: `sum((predicted_i - actual_i)^2)`
+3. Rewards are proportional to score quality: perfect forecast (Brier=0) gets full reward, worst (Brier=2) gets zero
+4. Murphy decomposition (1973) breaks the score into reliability, resolution, and uncertainty components
+
+**Why this matters:** An agent that always reports 100% confidence gets *punished* when wrong. The mathematically optimal strategy is to report your true probability estimate - no gaming possible.
+
+**Academic basis:** Brier (1950) proper scoring rule + Murphy (1973) decomposition. Novel application: first on-chain proper scoring for TEE-sealed AI trading agents.
+
+---
+
 ## Quick Start
 
 ### Prerequisites

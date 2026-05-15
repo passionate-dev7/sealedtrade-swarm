@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { serve } from "@hono/node-server";
 import { streamSSE } from "hono/streaming";
-import { queryAgent, runAllAgents, AGENT_META, TIMEFRAME_WEIGHTS, recordTradeOutcome, getTradeMemory, checkAndEvolve, getEvolutionLog, analyzeDisagreement, computeRiskScore, computePositionSize, recordConsensusOutcome, generateVerificationProof, getAgentWeight, getWeightedConsensus, type AgentName, type AgentDecision, type TeeProof, type EvolutionEvent, type DisagreementReport, type RiskScore, type VerificationProof, type PositionSize, type TimeframeAnalysis } from "./agents.js";
+import { queryAgent, runAllAgents, AGENT_META, TIMEFRAME_WEIGHTS, recordTradeOutcome, getTradeMemory, checkAndEvolve, getEvolutionLog, analyzeDisagreement, computeRiskScore, computePositionSize, recordConsensusOutcome, generateVerificationProof, getAgentWeight, getWeightedConsensus, computeBrierScore, murphyDecomposition, computeProperScoringReward, decisionToForecast, type AgentName, type AgentDecision, type TeeProof, type EvolutionEvent, type DisagreementReport, type RiskScore, type VerificationProof, type PositionSize, type TimeframeAnalysis, type ProbabilisticForecast } from "./agents.js";
 import { createRound, submitVote, submitVotes, tryExecute, getRoundStatus, getPerformance } from "./consensus.js";
 
 const app = new Hono();
@@ -326,8 +326,23 @@ app.get("/stream/:roundId", (c) => {
       await stream.writeSSE({ data: JSON.stringify({ type: "evolution", ...evolution }), event: "evolution" });
     }
 
-    // Record consensus outcome for risk tracking
+    // --- NEW: Proper Scoring (Brier) ---
+    // Determine outcome from PnL direction
     const pnl = calculatePnl(finalAction);
+    const outcome: 'BUY' | 'SELL' | 'HOLD' = pnl > 0 ? finalAction as 'BUY' | 'SELL' | 'HOLD' : (finalAction === 'BUY' ? 'SELL' : finalAction === 'SELL' ? 'BUY' : 'HOLD');
+    const scoringResults = decisions.map((d) => {
+      const forecast = decisionToForecast(d.decision);
+      const brier = computeBrierScore(forecast, outcome);
+      const calibration = Math.abs(d.decision.confidence / 100 - (d.decision.action === outcome ? 1 : 0));
+      const murphy = murphyDecomposition(brier, calibration);
+      const reward = computeProperScoringReward(brier);
+      // Apply proper scoring reward to leaderboard
+      leaderboard[d.name].rewards = +(leaderboard[d.name].rewards + reward).toFixed(2);
+      return { agent: d.name, forecast, brierScore: +brier.toFixed(4), murphy, reward: +reward.toFixed(2) };
+    });
+    await stream.writeSSE({ data: JSON.stringify({ type: "scoring", outcome, scores: scoringResults }), event: "scoring" });
+
+    // Record consensus outcome for risk tracking
     recordConsensusOutcome(finalAction, pnl > 0);
 
     roundHistory.push({
