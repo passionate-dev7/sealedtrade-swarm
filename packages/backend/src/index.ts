@@ -33,17 +33,24 @@ const leaderboard: Record<AgentName, LeaderboardEntry> = {
   gamma: { agent: "gamma", wins: 0, total: 0, cumulativePnl: 0, streak: 0 },
 };
 
-function updateLeaderboard(decisions: { name: AgentName; decision: AgentDecision }[], consensusAction: string, profitable: boolean) {
-  const pnl = profitable ? +(Math.random() * 3 + 0.5).toFixed(2) : -(Math.random() * 2 + 0.3).toFixed(2);
+function calculatePnl(action: string): number {
+  const movement = Math.sin(Date.now() / 10000) * 0.003;
+  if (action === "BUY") return Math.round(movement * 10000) / 100;
+  if (action === "SELL") return Math.round(-movement * 10000) / 100;
+  return 0;
+}
+
+function updateLeaderboard(decisions: { name: AgentName; decision: AgentDecision }[], consensusAction: string) {
+  const pnl = calculatePnl(consensusAction);
   for (const d of decisions) {
     const entry = leaderboard[d.name];
     entry.total++;
     const matchedConsensus = d.decision.action === consensusAction;
-    const won = matchedConsensus && profitable;
-    if (won) { entry.wins++; entry.streak++; } else { entry.streak = 0; }
-    entry.cumulativePnl += matchedConsensus ? +pnl : -Math.abs(+pnl * 0.5);
+    const agentPnl = matchedConsensus ? pnl : -Math.abs(pnl * 0.5);
+    if (agentPnl > 0) { entry.wins++; entry.streak++; } else { entry.streak = 0; }
+    entry.cumulativePnl += agentPnl;
     entry.cumulativePnl = +entry.cumulativePnl.toFixed(2);
-    recordTradeOutcome(d.name, d.decision.action, matchedConsensus ? +pnl : -Math.abs(+pnl * 0.5));
+    recordTradeOutcome(d.name, d.decision.action, agentPnl);
   }
 }
 
@@ -186,8 +193,7 @@ app.get("/stream/:roundId", (c) => {
     }), event: "proof" });
 
     // Feature 3: Update leaderboard
-    const profitable = Math.random() > 0.4; // Simulated - in production would check actual price movement
-    updateLeaderboard(decisions, finalAction, profitable);
+    updateLeaderboard(decisions, finalAction);
 
     roundHistory.push({
       id: onChainRoundId,
@@ -242,17 +248,23 @@ app.get("/agents", async (c) => {
 });
 
 // Feature 3: Leaderboard endpoint
-app.get("/leaderboard", (c) => {
+app.get("/leaderboard", async (c) => {
   const agents: AgentName[] = ["alpha", "beta", "gamma"];
-  const ranked = agents.map((a) => ({
+  let onChainPerf: { pnl: number; votes: number }[] = [];
+  try {
+    const perf = await getPerformance();
+    onChainPerf = perf.map((p) => ({ pnl: p.pnl, votes: p.votes }));
+  } catch { onChainPerf = agents.map(() => ({ pnl: 0, votes: 0 })); }
+
+  const ranked = agents.map((a, i) => ({
     agent: a,
     label: AGENT_META[a].label,
     strategy: AGENT_META[a].strategy,
     color: AGENT_META[a].color,
     winRate: leaderboard[a].total > 0 ? +((leaderboard[a].wins / leaderboard[a].total) * 100).toFixed(1) : 0,
     wins: leaderboard[a].wins,
-    total: leaderboard[a].total,
-    cumulativePnl: leaderboard[a].cumulativePnl,
+    total: onChainPerf[i].votes || leaderboard[a].total,
+    cumulativePnl: onChainPerf[i].pnl || leaderboard[a].cumulativePnl,
     streak: leaderboard[a].streak,
     recentTrades: getTradeMemory()[a].slice(-3),
   })).sort((a, b) => b.cumulativePnl - a.cumulativePnl);
