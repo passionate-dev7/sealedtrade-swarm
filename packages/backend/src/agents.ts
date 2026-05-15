@@ -2,8 +2,8 @@ import OpenAI from "openai";
 import { storeReasoningTrace } from "./storage.js";
 
 const client = new OpenAI({
-  baseURL: "https://router-api.0g.ai/v1",
-  apiKey: process.env.ZG_API_KEY || "",
+  baseURL: process.env.PRIVATE_COMPUTER_URL || "https://router-api-testnet.integratenetwork.work/v1",
+  apiKey: process.env.ZG_COMPUTE_API_KEY || "",
 });
 
 export interface AgentDecision {
@@ -63,7 +63,7 @@ export const AGENT_META: Record<AgentName, { label: string; strategy: string; co
 
 export async function queryAgent(name: AgentName, marketData: string): Promise<AgentDecision> {
   const res = await client.chat.completions.create({
-    model: "0GM-1.0-35B-A3B",
+    model: process.env.MODEL || "qwen/qwen-2.5-7b-instruct",
     messages: [
       { role: "system", content: SYSTEM_PROMPTS[name] },
       { role: "user", content: `Current market snapshot:\n${marketData}` },
