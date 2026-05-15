@@ -1,3 +1,5 @@
+> **The only trading swarm where agents are paid for being honest, not just profitable - TEE-Sealed Proper Scoring Consensus on 0G.**
+
 # SealedTrade Swarm
 
 > **Sealed Consensus Execution (SCE) - A swarm of AI trading agents that privately analyze markets inside 0G's TEE, vote on-chain with sealed attestations, and only execute trades when 2/3 supermajority consensus is reached.**
