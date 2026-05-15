@@ -16,3 +16,31 @@ body {
   50% { opacity: 0.3; }
 }
 .blink { animation: blink 1.2s infinite; }
+
+@keyframes thinking-dots {
+  0%, 20% { opacity: 0.2; }
+  50% { opacity: 1; }
+  100% { opacity: 0.2; }
+}
+.thinking-dot { animation: thinking-dots 1.4s infinite; }
+.thinking-dot:nth-child(2) { animation-delay: 0.2s; }
+.thinking-dot:nth-child(3) { animation-delay: 0.4s; }
+
+@keyframes consensus-flash {
+  0% { opacity: 1; transform: scale(1.02); }
+  100% { opacity: 0; transform: scale(1); }
+}
+.consensus-flash { animation: consensus-flash 2s ease-out forwards; }
+
+@keyframes green-pulse {
+  0% { box-shadow: inset 0 0 0 0 rgba(16, 185, 129, 0); }
+  50% { box-shadow: inset 0 0 60px 10px rgba(16, 185, 129, 0.05); }
+  100% { box-shadow: inset 0 0 0 0 rgba(16, 185, 129, 0); }
+}
+.green-pulse { animation: green-pulse 2s ease-out; }
+
+@keyframes fill-meter {
+  from { width: 0%; }
+  to { width: 100%; }
+}
+.fill-meter { animation: fill-meter 0.8s ease-out forwards; }

@@ -34,6 +34,32 @@ function Badge({ action }: { action: Action }) {
   return <span className={`px-1.5 py-0.5 border text-[10px] font-bold uppercase ${cls}`}>{action}</span>;
 }
 
+function StrategyIcon({ strategy }: { strategy: string }) {
+  const s = strategy.toLowerCase();
+  if (s.includes("momentum")) return <span className="text-emerald-500 text-sm">⚡</span>;
+  if (s.includes("contrarian")) return <span className="text-red-500 text-sm">↺</span>;
+  if (s.includes("sentiment")) return <span className="text-blue-500 text-sm">◎</span>;
+  return <span className="text-zinc-500 text-sm">●</span>;
+}
+
+function ThinkingDots() {
+  return (
+    <span className="inline-flex gap-0.5">
+      <span className="thinking-dot w-1.5 h-1.5 rounded-full bg-emerald-500" />
+      <span className="thinking-dot w-1.5 h-1.5 rounded-full bg-emerald-500" />
+      <span className="thinking-dot w-1.5 h-1.5 rounded-full bg-emerald-500" />
+    </span>
+  );
+}
+
+const ZG_STACK = [
+  { label: "Private Computer", detail: "TEE inference" },
+  { label: "Storage", detail: "reasoning traces" },
+  { label: "Chain", detail: "consensus votes" },
+  { label: "Agent ID", detail: "ERC-7857" },
+  { label: "0GM-1.0-35B-A3B", detail: "model" },
+];
+
 export default function Dashboard() {
   const [agents, setAgents] = useState<Record<string, AgentState>>({ alpha: { name: "alpha", status: "idle" }, beta: { name: "beta", status: "idle" }, gamma: { name: "gamma", status: "idle" } });
   const [votes, setVotes] = useState(0);
@@ -51,6 +77,7 @@ export default function Dashboard() {
   const [disagreement, setDisagreement] = useState<DisagreementReport | null>(null);
   const [evolution, setEvolution] = useState<EvolutionEvent | null>(null);
   const [connected, setConnected] = useState<boolean | null>(null);
+  const [consensusFlash, setConsensusFlash] = useState(false);
   const esRef = useRef<EventSource | null>(null);
 
   const { data: currentRound } = useReadContract({ address: VAULT_ADDRESS as `0x${string}`, abi: VAULT_ABI, functionName: "currentRound" });
@@ -104,7 +131,7 @@ export default function Dashboard() {
     });
 
     es.addEventListener("vote", (e) => { setVotes(JSON.parse(e.data).total); });
-    es.addEventListener("consensus", (e) => { const d = JSON.parse(e.data); setConsensus({ reached: true, action: d.action }); });
+    es.addEventListener("consensus", (e) => { const d = JSON.parse(e.data); setConsensus({ reached: true, action: d.action }); setConsensusFlash(true); setTimeout(() => setConsensusFlash(false), 2500); });
     es.addEventListener("storage", (e) => { const d = JSON.parse(e.data); if (d.cid) setStorageCid(d.cid); });
     es.addEventListener("proof", (e) => { setProof(JSON.parse(e.data)); });
     es.addEventListener("verification_proof", (e) => { setVerificationProofs((p) => [...p, JSON.parse(e.data)]); });
@@ -125,7 +152,7 @@ export default function Dashboard() {
   }, [roundId, fetchHistory, fetchAgents]);
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden">
+    <div className={`h-screen flex flex-col overflow-hidden ${consensusFlash ? "green-pulse" : ""}`}>
       {/* Header */}
       <header className="flex items-center justify-between px-4 py-2 border-b border-zinc-800 bg-zinc-900/80 shrink-0">
         <div className="flex items-center gap-4">
@@ -174,18 +201,32 @@ export default function Dashboard() {
             {(["alpha", "beta", "gamma"] as const).map((name) => {
               const a = agents[name];
               const meta = a.meta || { label: name.charAt(0).toUpperCase() + name.slice(1), strategy: "—" };
+              const lb = leaderboardData.find((l) => l.label.toLowerCase() === meta.label.toLowerCase());
               return (
                 <div key={name} className="p-3 min-h-[200px] flex flex-col">
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-[11px] font-bold uppercase">{meta.label}</span>
+                    <div className="flex items-center gap-1.5">
+                      <StrategyIcon strategy={meta.strategy} />
+                      <span className="text-[11px] font-bold uppercase">{meta.label}</span>
+                      {lb && lb.streak >= 2 && <span className="text-[10px] text-amber-400">🔥x{lb.streak}</span>}
+                    </div>
                     {a.decision && <Badge action={a.decision.action} />}
                   </div>
-                  <span className="text-[9px] text-zinc-500 mb-2">{meta.strategy}</span>
+                  <span className="text-[9px] text-zinc-500 mb-1">{meta.strategy}</span>
+                  {/* Win rate mini bar */}
+                  {lb && lb.total > 0 && (
+                    <div className="flex items-center gap-1.5 mb-2">
+                      <div className="w-16 h-1 bg-zinc-800 overflow-hidden rounded-full">
+                        <div className="h-full bg-emerald-500/80 rounded-full" style={{ width: `${lb.winRate}%` }} />
+                      </div>
+                      <span className="text-[8px] text-zinc-500">{lb.winRate}% WR</span>
+                    </div>
+                  )}
 
                   {a.status === "idle" && <p className="text-[10px] text-zinc-600 flex-1">idle</p>}
                   {a.status === "thinking" && (
                     <div className="flex-1 flex items-start gap-1.5">
-                      <span className="blink text-emerald-500 text-[10px]">&#9679;</span>
+                      <ThinkingDots />
                       <span className="text-[10px] text-zinc-400">analyzing...</span>
                     </div>
                   )}
@@ -226,7 +267,14 @@ export default function Dashboard() {
               </div>
               <span className="text-[10px] text-zinc-400">{votes}/3</span>
               {consensus?.reached && (
-                <span className="text-[10px] font-bold text-emerald-500 ml-2">CONSENSUS: {consensus.action}</span>
+                <>
+                  <span className="text-[10px] font-bold text-emerald-500 ml-2">CONSENSUS: {consensus.action}</span>
+                  {consensusFlash && (
+                    <span className="consensus-flash text-[10px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/40 px-2 py-0.5 ml-2">
+                      TRADE EXECUTED
+                    </span>
+                  )}
+                </>
               )}
               {consensus && !consensus.reached && (
                 <span className="text-[10px] text-zinc-500 ml-2">NO CONSENSUS - {consensus.action}</span>
@@ -245,6 +293,15 @@ export default function Dashboard() {
                 <span className="text-[9px] text-zinc-600 ml-auto truncate max-w-[180px]" title={storageCid}>0G: {storageCid.slice(0, 12)}...</span>
               )}
             </div>
+            {/* Tx Hash after consensus */}
+            {consensus?.reached && proof?.txHash && (
+              <div className="mt-1 flex items-center gap-2">
+                <span className="text-[9px] text-zinc-500">TX:</span>
+                <a href={`https://chainscan-newton.0g.ai/tx/${proof.txHash}`} target="_blank" rel="noopener noreferrer" className="text-[9px] text-emerald-500 hover:underline truncate">
+                  {proof.txHash.slice(0, 20)}...
+                </a>
+              </div>
+            )}
             {/* Disagreement Report */}
             {disagreement && (
               <div className="mt-1.5 px-2 py-1 border border-amber-500/30 bg-amber-950/20 text-[10px]">
@@ -367,6 +424,18 @@ export default function Dashboard() {
           )}
         </div>
       </div>
+
+      {/* 0G Stack Indicator */}
+      <footer className="flex items-center gap-4 px-4 py-1.5 border-t border-zinc-800 bg-zinc-900/80 shrink-0">
+        <span className="text-[9px] text-zinc-500 uppercase font-bold">0G Stack</span>
+        {ZG_STACK.map((item) => (
+          <div key={item.label} className="flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span className="text-[9px] text-zinc-400">{item.label}</span>
+            <span className="text-[8px] text-zinc-600">({item.detail})</span>
+          </div>
+        ))}
+      </footer>
     </div>
   );
 }
