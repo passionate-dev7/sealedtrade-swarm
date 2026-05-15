@@ -66,6 +66,7 @@ const ZG_STACK = [
 ];
 
 export default function Dashboard() {
+  const [howOpen, setHowOpen] = useState(false);
   const [agents, setAgents] = useState<Record<string, AgentState>>({ alpha: { name: "alpha", status: "idle" }, beta: { name: "beta", status: "idle" }, gamma: { name: "gamma", status: "idle" } });
   const [votes, setVotes] = useState(0);
   const [consensus, setConsensus] = useState<{ reached: boolean; action: string; txHash?: string } | null>(null);
@@ -203,6 +204,21 @@ export default function Dashboard() {
             {running ? "running..." : "new round"}
           </button>
         </div>
+      </div>
+
+      {/* How It Works */}
+      <div className="border-b border-zinc-800 shrink-0">
+        <button onClick={() => setHowOpen(!howOpen)} className="w-full flex items-center gap-2 px-4 py-1.5 text-[10px] text-zinc-500 hover:text-zinc-300 transition-colors">
+          <span className={`transition-transform ${howOpen ? "rotate-90" : ""}`}>▶</span>
+          <span className="uppercase font-bold">How It Works</span>
+        </button>
+        {howOpen && (
+          <div className="px-6 pb-2 space-y-1 text-[11px] text-zinc-400">
+            <p>&#x2022; 3 AI agents analyze markets independently inside TEE</p>
+            <p>&#x2022; Consensus required: 2/3 must agree before any trade executes</p>
+            <p>&#x2022; Every decision is verifiable on 0G Chain with TEE attestation</p>
+          </div>
+        )}
       </div>
 
       {/* Main Grid */}
