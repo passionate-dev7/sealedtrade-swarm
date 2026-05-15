@@ -10,7 +10,7 @@ const VAULT_ABI = [
   { name: "currentRound", type: "function", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
 ] as const;
 
-const VAULT_ADDRESS = "0x29C6D441e3f45D7dC96a57e9C3EB1B05001a4C4a";
+const VAULT_ADDRESS = "0x66015f57ea89249285516bd9f48567c02654230a";
 
 type Action = "BUY" | "SELL" | "HOLD";
 interface AgentDecision { action: Action; confidence: number; reasoning: string; signals: string[]; analysis: string; storageCid?: string }
