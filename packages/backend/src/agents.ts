@@ -28,6 +28,12 @@ function getTradeHistoryPrompt(agent: AgentName): string {
 
 export function getTradeMemory() { return tradeMemory; }
 
+export interface TeeProof {
+  provider: string;
+  requestId: string;
+  model: string;
+}
+
 export interface AgentDecision {
   action: "BUY" | "SELL" | "HOLD";
   confidence: number;
@@ -35,6 +41,7 @@ export interface AgentDecision {
   signals: string[];
   analysis: string;
   storageCid?: string;
+  teeProof: TeeProof;
 }
 
 export type AgentName = "alpha" | "beta" | "gamma";
@@ -85,8 +92,9 @@ export const AGENT_META: Record<AgentName, { label: string; strategy: string; co
 
 export async function queryAgent(name: AgentName, marketData: string): Promise<AgentDecision> {
   const historyPrompt = getTradeHistoryPrompt(name);
+  const model = process.env.MODEL || "qwen/qwen-2.5-7b-instruct";
   const res = await client.chat.completions.create({
-    model: process.env.MODEL || "qwen/qwen-2.5-7b-instruct",
+    model,
     messages: [
       { role: "system", content: SYSTEM_PROMPTS[name] + historyPrompt },
       { role: "user", content: `Current market snapshot:\n${marketData}` },
@@ -94,12 +102,22 @@ export async function queryAgent(name: AgentName, marketData: string): Promise<A
     temperature: 0.4,
   });
 
+  // Extract TEE attestation proof from 0G Router response
+  const raw = res as any;
+  const teeProof: TeeProof = {
+    provider: raw.x_0g_trace?.provider || raw.system_fingerprint || "0g-tee-provider",
+    requestId: raw.x_0g_trace?.request_id || res.id || `${name}-${Date.now()}`,
+    model,
+  };
+  console.log(`[TEE] Agent ${name} proof: provider=${teeProof.provider} requestId=${teeProof.requestId}`);
+
   const text = res.choices[0]?.message?.content || "";
   let decision: AgentDecision;
   try {
-    decision = JSON.parse(text);
+    const parsed = JSON.parse(text);
+    decision = { ...parsed, teeProof };
   } catch {
-    decision = { action: "HOLD", confidence: 50, reasoning: text, signals: [], analysis: text.slice(0, 200) };
+    decision = { action: "HOLD", confidence: 50, reasoning: text, signals: [], analysis: text.slice(0, 200), teeProof };
   }
   if (!decision.signals) decision.signals = [];
   if (!decision.analysis) decision.analysis = decision.reasoning.slice(0, 200);

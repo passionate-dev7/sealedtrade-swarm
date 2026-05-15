@@ -1,5 +1,5 @@
 import { ethers } from "ethers";
-import type { AgentDecision } from "./agents.js";
+import type { AgentDecision, TeeProof } from "./agents.js";
 
 const ABI = [
   "function createRound(bytes32 marketDataHash) external returns (uint256)",
@@ -38,11 +38,15 @@ export async function createRound(marketData: string): Promise<number> {
   return Number(await contract.currentRound());
 }
 
+function computeTeeAttestation(proof: TeeProof): string {
+  return ethers.keccak256(ethers.solidityPacked(["string", "string"], [proof.provider, proof.requestId]));
+}
+
 export async function submitVotes(roundId: number, decisions: { name: string; decision: AgentDecision }[]) {
   const wallets = getAgentWallets();
   const txs = decisions.map(async (d, i) => {
     const contract = getContract(wallets[i]);
-    const attestation = ethers.keccak256(ethers.toUtf8Bytes(`${d.name}-${roundId}-${Date.now()}`));
+    const attestation = computeTeeAttestation(d.decision.teeProof);
     const tx = await contract.submitVote(roundId, ACTION_MAP[d.decision.action], d.decision.confidence, attestation);
     return tx.wait();
   });
@@ -52,7 +56,7 @@ export async function submitVotes(roundId: number, decisions: { name: string; de
 export async function submitVote(roundId: number, agentIndex: number, name: string, decision: AgentDecision) {
   const wallets = getAgentWallets();
   const contract = getContract(wallets[agentIndex]);
-  const attestation = ethers.keccak256(ethers.toUtf8Bytes(`${name}-${roundId}-${Date.now()}`));
+  const attestation = computeTeeAttestation(decision.teeProof);
   const tx = await contract.submitVote(roundId, ACTION_MAP[decision.action], decision.confidence, attestation);
   await tx.wait();
   return tx.hash;

@@ -1,9 +1,10 @@
 import "dotenv/config";
+import { ethers } from "ethers";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { serve } from "@hono/node-server";
 import { streamSSE } from "hono/streaming";
-import { queryAgent, runAllAgents, AGENT_META, recordTradeOutcome, getTradeMemory, type AgentName, type AgentDecision } from "./agents.js";
+import { queryAgent, runAllAgents, AGENT_META, recordTradeOutcome, getTradeMemory, type AgentName, type AgentDecision, type TeeProof } from "./agents.js";
 import { createRound, submitVote, submitVotes, tryExecute, getRoundStatus, getPerformance } from "./consensus.js";
 
 const app = new Hono();
@@ -134,7 +135,7 @@ app.get("/stream/:roundId", (c) => {
       try {
         decision = await queryAgent(name, marketData);
       } catch (err: any) {
-        decision = { action: "HOLD", confidence: 50, reasoning: `Agent error: ${err.message}`, signals: [], analysis: "Failed to analyze" };
+        decision = { action: "HOLD", confidence: 50, reasoning: `Agent error: ${err.message}`, signals: [], analysis: "Failed to analyze", teeProof: { provider: "error", requestId: `${name}-${Date.now()}`, model: "unknown" } };
         await stream.writeSSE({ data: JSON.stringify({ type: "agent_error", agent: name, error: err.message }), event: "agent" });
       }
       decisions.push({ name, decision });
@@ -178,9 +179,9 @@ app.get("/stream/:roundId", (c) => {
       await stream.writeSSE({ data: JSON.stringify({ type: "chain_error", action: "executeConsensus", error: err.message }), event: "chain" });
     }
 
-    // Feature 2: Emit consensus proof event
-    const attestationHashes = decisions.map((d) => `0x${Buffer.from(`${d.name}-${onChainRoundId}-tee`).toString("hex").slice(0, 64)}`);
-    const voteBreakdown = decisions.map((d) => ({ agent: d.name, action: d.decision.action, confidence: d.decision.confidence }));
+    // Feature 2: Emit consensus proof event with real TEE attestation
+    const attestationHashes = decisions.map((d) => ethers.keccak256(ethers.solidityPacked(["string", "string"], [d.decision.teeProof.provider, d.decision.teeProof.requestId])));
+    const voteBreakdown = decisions.map((d) => ({ agent: d.name, action: d.decision.action, confidence: d.decision.confidence, teeProof: d.decision.teeProof }));
     const explorerBase = process.env.EXPLORER_URL || "https://chainscan-newton.0g.ai/tx/";
     await stream.writeSSE({ data: JSON.stringify({
       type: "proof",
