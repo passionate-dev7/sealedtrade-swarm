@@ -6,6 +6,28 @@ const client = new OpenAI({
   apiKey: process.env.ZG_COMPUTE_API_KEY || "",
 });
 
+// Feature 1: Replayable Trade Memory
+export interface TradeOutcome {
+  action: "BUY" | "SELL" | "HOLD";
+  pnlPercent: number;
+  timestamp: number;
+}
+
+const tradeMemory: Record<AgentName, TradeOutcome[]> = { alpha: [], beta: [], gamma: [] };
+
+export function recordTradeOutcome(agent: AgentName, action: "BUY" | "SELL" | "HOLD", pnlPercent: number) {
+  tradeMemory[agent].push({ action, pnlPercent, timestamp: Date.now() });
+}
+
+function getTradeHistoryPrompt(agent: AgentName): string {
+  const last3 = tradeMemory[agent].slice(-3);
+  if (last3.length === 0) return "";
+  const formatted = last3.map((t) => `${t.action} ${t.pnlPercent >= 0 ? "+" : ""}${t.pnlPercent.toFixed(1)}%`).join(", ");
+  return `\nYour last ${last3.length} trades: [${formatted}]. Use this history to improve your current decision.`;
+}
+
+export function getTradeMemory() { return tradeMemory; }
+
 export interface AgentDecision {
   action: "BUY" | "SELL" | "HOLD";
   confidence: number;
@@ -62,10 +84,11 @@ export const AGENT_META: Record<AgentName, { label: string; strategy: string; co
 };
 
 export async function queryAgent(name: AgentName, marketData: string): Promise<AgentDecision> {
+  const historyPrompt = getTradeHistoryPrompt(name);
   const res = await client.chat.completions.create({
     model: process.env.MODEL || "qwen/qwen-2.5-7b-instruct",
     messages: [
-      { role: "system", content: SYSTEM_PROMPTS[name] },
+      { role: "system", content: SYSTEM_PROMPTS[name] + historyPrompt },
       { role: "user", content: `Current market snapshot:\n${marketData}` },
     ],
     temperature: 0.4,

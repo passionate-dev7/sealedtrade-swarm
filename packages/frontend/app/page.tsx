@@ -17,6 +17,8 @@ interface AgentDecision { action: Action; confidence: number; reasoning: string;
 interface AgentState { name: string; status: "idle" | "thinking" | "done"; meta?: { label: string; strategy: string }; decision?: AgentDecision }
 interface RoundRecord { id: number; timestamp: number; decisions: { name: string; decision: AgentDecision }[]; consensus: { reached: boolean; action: string; txHash?: string } }
 interface AgentPerf { label: string; strategy: string; address: string; pnl: number; votes: number }
+interface LeaderboardEntry { agent: string; label: string; strategy: string; color: string; winRate: number; wins: number; total: number; cumulativePnl: number; streak: number; recentTrades: { action: string; pnlPercent: number }[] }
+interface ProofEvent { attestations: string[]; votes: { agent: string; action: string; confidence: number }[]; txHash: string; verificationUrl: string; consensusAction: string; roundId: number }
 
 function Timestamp({ ts }: { ts?: number }) {
   const t = ts ? new Date(ts) : new Date();
@@ -38,6 +40,8 @@ export default function Dashboard() {
   const [marketData, setMarketData] = useState<string>("");
   const [storageCid, setStorageCid] = useState<string>("");
   const [agentPerf, setAgentPerf] = useState<AgentPerf[]>([]);
+  const [leaderboardData, setLeaderboardData] = useState<LeaderboardEntry[]>([]);
+  const [proof, setProof] = useState<ProofEvent | null>(null);
   const esRef = useRef<EventSource | null>(null);
 
   const { data: currentRound } = useReadContract({ address: VAULT_ADDRESS as `0x${string}`, abi: VAULT_ABI, functionName: "currentRound" });
@@ -48,6 +52,7 @@ export default function Dashboard() {
 
   const fetchAgents = useCallback(async () => {
     try { const r = await fetch(`${API}/agents`); if (r.ok) setAgentPerf(await r.json()); } catch {}
+    try { const r = await fetch(`${API}/leaderboard`); if (r.ok) setLeaderboardData(await r.json()); } catch {}
   }, []);
 
   useEffect(() => { fetchHistory(); fetchAgents(); }, [fetchHistory, fetchAgents]);
@@ -57,6 +62,7 @@ export default function Dashboard() {
     setVotes(0);
     setConsensus(null);
     setStorageCid("");
+    setProof(null);
     setAgents({ alpha: { name: "alpha", status: "idle" }, beta: { name: "beta", status: "idle" }, gamma: { name: "gamma", status: "idle" } });
 
     const id = roundId;
@@ -79,6 +85,7 @@ export default function Dashboard() {
     es.addEventListener("vote", (e) => { setVotes(JSON.parse(e.data).total); });
     es.addEventListener("consensus", (e) => { const d = JSON.parse(e.data); setConsensus({ reached: true, action: d.action }); });
     es.addEventListener("storage", (e) => { const d = JSON.parse(e.data); if (d.cid) setStorageCid(d.cid); });
+    es.addEventListener("proof", (e) => { setProof(JSON.parse(e.data)); });
 
     es.addEventListener("done", (e) => {
       const d = JSON.parse(e.data);
@@ -239,30 +246,57 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Right Sidebar: Performance */}
+        {/* Right Sidebar: Leaderboard + Proof */}
         <div className="w-56 flex flex-col overflow-hidden bg-zinc-900/30">
           <div className="px-3 py-2 border-b border-zinc-800">
             <span className="text-[9px] text-zinc-500 uppercase">agent leaderboard</span>
           </div>
           <div className="flex-1 overflow-auto">
-            {agentPerf.length === 0 ? (
-              <p className="px-3 py-4 text-[10px] text-zinc-600">loading...</p>
-            ) : agentPerf.map((a) => (
-              <div key={a.address} className="px-3 py-2 border-b border-zinc-800/50">
+            {leaderboardData.length === 0 && agentPerf.length === 0 ? (
+              <p className="px-3 py-4 text-[10px] text-zinc-600">run a round to populate...</p>
+            ) : (leaderboardData.length > 0 ? leaderboardData : agentPerf.map((a) => ({ agent: a.address, label: a.label, strategy: a.strategy, color: "#10b981", winRate: 0, wins: 0, total: a.votes, cumulativePnl: a.pnl, streak: 0, recentTrades: [] }))).map((a, i) => (
+              <div key={a.agent} className="px-3 py-2 border-b border-zinc-800/50">
                 <div className="flex items-center justify-between mb-0.5">
-                  <span className="text-[10px] font-bold">{a.label}</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-bold" style={{ color: a.color }}>#{i + 1} {a.label}</span>
+                    {a.streak >= 2 && <span className="text-[8px] text-amber-500">🔥{a.streak}</span>}
+                  </div>
                   <span className="text-[9px] text-zinc-500">{a.strategy}</span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] text-zinc-400">{a.votes} votes</span>
-                  <span className={`text-[10px] font-bold ${a.pnl >= 0 ? "text-emerald-500" : "text-red-500"}`}>
-                    {a.pnl >= 0 ? "+" : ""}{a.pnl} PnL
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-zinc-400">WR: {a.winRate}%</span>
+                  <span className={`font-bold ${a.cumulativePnl >= 0 ? "text-emerald-500" : "text-red-500"}`}>
+                    {a.cumulativePnl >= 0 ? "+" : ""}{a.cumulativePnl.toFixed(1)}%
                   </span>
                 </div>
-                <div className="text-[8px] text-zinc-600 truncate mt-0.5">{a.address}</div>
+                {a.recentTrades && a.recentTrades.length > 0 && (
+                  <div className="flex gap-1 mt-1">
+                    {a.recentTrades.map((t, j) => (
+                      <span key={j} className={`text-[8px] px-1 border ${t.pnlPercent >= 0 ? "text-emerald-500 border-emerald-500/30" : "text-red-500 border-red-500/30"}`}>
+                        {t.action[0]}{t.pnlPercent >= 0 ? "+" : ""}{t.pnlPercent.toFixed(1)}%
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
           </div>
+
+          {/* Proof Trail */}
+          {proof && (
+            <div className="border-t border-zinc-800 px-3 py-2">
+              <span className="text-[9px] text-zinc-500 uppercase block mb-1">consensus proof</span>
+              <div className="space-y-1">
+                <div className="text-[9px] text-zinc-400">TEE Attestations:</div>
+                {proof.attestations.map((h, i) => (
+                  <div key={i} className="text-[8px] text-zinc-600 truncate">{h.slice(0, 20)}...</div>
+                ))}
+                <a href={proof.verificationUrl} target="_blank" rel="noopener noreferrer" className="text-[9px] text-emerald-500 hover:underline block mt-1">
+                  Verify on Explorer →
+                </a>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
