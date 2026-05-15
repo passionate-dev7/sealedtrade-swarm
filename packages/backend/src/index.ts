@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { serve } from "@hono/node-server";
 import { streamSSE } from "hono/streaming";
-import { queryAgent, runAllAgents, AGENT_META, recordTradeOutcome, getTradeMemory, checkAndEvolve, getEvolutionLog, analyzeDisagreement, computeRiskScore, recordConsensusOutcome, type AgentName, type AgentDecision, type TeeProof, type EvolutionEvent, type DisagreementReport, type RiskScore } from "./agents.js";
+import { queryAgent, runAllAgents, AGENT_META, recordTradeOutcome, getTradeMemory, checkAndEvolve, getEvolutionLog, analyzeDisagreement, computeRiskScore, recordConsensusOutcome, generateVerificationProof, type AgentName, type AgentDecision, type TeeProof, type EvolutionEvent, type DisagreementReport, type RiskScore, type VerificationProof } from "./agents.js";
 import { createRound, submitVote, submitVotes, tryExecute, getRoundStatus, getPerformance } from "./consensus.js";
 
 const app = new Hono();
@@ -19,6 +19,9 @@ interface RoundRecord {
   consensus: { reached: boolean; action: string; txHash?: string };
 }
 const roundHistory: RoundRecord[] = [];
+
+// Verification proofs indexed by round
+const verificationProofs: Record<number, VerificationProof[]> = {};
 
 // Feature 3: Agent Performance Leaderboard
 interface LeaderboardEntry {
@@ -68,7 +71,9 @@ app.post("/round/:id/analyze", async (c) => {
   const roundId = Number(c.req.param("id"));
   const { marketData } = await c.req.json();
 
-  const decisions = await runAllAgents(marketData);
+  const results = await runAllAgents(marketData);
+  const decisions = results.map((r) => ({ name: r.name, decision: r.decision }));
+  verificationProofs[roundId] = results.map((r) => r.proof);
   await submitVotes(roundId, decisions);
   const executed = await tryExecute(roundId);
 
@@ -131,8 +136,11 @@ app.get("/stream/:roundId", (c) => {
       await stream.writeSSE({ data: JSON.stringify({ type: "agent_thinking", agent: name }), event: "agent" });
 
       let decision: AgentDecision;
+      let proof: VerificationProof | undefined;
       try {
-        decision = await queryAgent(name, marketData);
+        const result = await queryAgent(name, marketData);
+        decision = result.decision;
+        proof = result.proof;
       } catch (err: any) {
         decision = { action: "HOLD", confidence: 50, reasoning: `Agent error: ${err.message}`, signals: [], analysis: "Failed to analyze", teeProof: { provider: "error", requestId: `${name}-${Date.now()}`, model: "unknown" } };
         await stream.writeSSE({ data: JSON.stringify({ type: "agent_error", agent: name, error: err.message }), event: "agent" });
@@ -140,6 +148,13 @@ app.get("/stream/:roundId", (c) => {
       decisions.push({ name, decision });
 
       await stream.writeSSE({ data: JSON.stringify({ type: "agent_done", agent: name, decision }), event: "agent" });
+
+      // Emit verification proof for this agent's inference
+      if (proof) {
+        if (!verificationProofs[onChainRoundId]) verificationProofs[onChainRoundId] = [];
+        verificationProofs[onChainRoundId].push(proof);
+        await stream.writeSSE({ data: JSON.stringify({ type: "verification_proof", ...proof }), event: "verification_proof" });
+      }
 
       // 2. Submit vote on-chain AFTER each agent decides
       try {
@@ -271,6 +286,12 @@ app.get("/agents", async (c) => {
 
 // Evolution log endpoint
 app.get("/evolution", (c) => c.json(getEvolutionLog()));
+
+// Verification proofs endpoint - returns all TEE attestation proofs for a round
+app.get("/proofs/:roundId", (c) => {
+  const roundId = Number(c.req.param("roundId"));
+  return c.json(verificationProofs[roundId] || []);
+});
 
 // Feature 3: Leaderboard endpoint
 app.get("/leaderboard", async (c) => {

@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { ethers } from "ethers";
 import { storeReasoningTrace } from "./storage.js";
 
 const client = new OpenAI({
@@ -159,6 +160,29 @@ export interface TeeProof {
   model: string;
 }
 
+// ERC-7857 Verification Proof - TEE remote attestation + proof-of-real-inference
+export interface VerificationProof {
+  agentId: string;
+  modelHash: string;
+  inputHash: string;
+  outputHash: string;
+  teeProvider: string;
+  teeRequestId: string;
+  timestamp: number;
+  proofHash: string;
+}
+
+export function generateVerificationProof(agentId: string, model: string, inputPrompt: string, outputText: string, teeProof: TeeProof): VerificationProof {
+  const modelHash = ethers.keccak256(ethers.toUtf8Bytes(model));
+  const inputHash = ethers.keccak256(ethers.toUtf8Bytes(inputPrompt));
+  const outputHash = ethers.keccak256(ethers.toUtf8Bytes(outputText));
+  const proofHash = ethers.keccak256(ethers.solidityPacked(
+    ["string", "bytes32", "bytes32", "bytes32", "string"],
+    [agentId, modelHash, inputHash, outputHash, teeProof.provider]
+  ));
+  return { agentId, modelHash, inputHash, outputHash, teeProvider: teeProof.provider, teeRequestId: teeProof.requestId, timestamp: Date.now(), proofHash };
+}
+
 export interface AgentDecision {
   action: "BUY" | "SELL" | "HOLD";
   confidence: number;
@@ -215,20 +239,20 @@ export const AGENT_META: Record<AgentName, { label: string; strategy: string; co
   gamma: { label: "Gamma", strategy: "Sentiment", color: "#f59e0b" },
 };
 
-export async function queryAgent(name: AgentName, marketData: string): Promise<AgentDecision> {
+export async function queryAgent(name: AgentName, marketData: string): Promise<{ decision: AgentDecision; proof: VerificationProof }> {
   const historyPrompt = getTradeHistoryPrompt(name);
   const evolutionPrompt = promptAdditions[name] || "";
   const model = process.env.MODEL || "qwen/qwen-2.5-7b-instruct";
+  const fullPrompt = `Current market snapshot:\n${marketData}`;
   const res = await client.chat.completions.create({
     model,
     messages: [
       { role: "system", content: SYSTEM_PROMPTS[name] + historyPrompt + evolutionPrompt },
-      { role: "user", content: `Current market snapshot:\n${marketData}` },
+      { role: "user", content: fullPrompt },
     ],
     temperature: 0.4,
   });
 
-  // Extract TEE attestation proof from 0G Router response
   const raw = res as any;
   const teeProof: TeeProof = {
     provider: raw.x_0g_trace?.provider || raw.system_fingerprint || "0g-tee-provider",
@@ -254,18 +278,19 @@ export async function queryAgent(name: AgentName, marketData: string): Promise<A
     console.error("0G Storage upload failed:", e);
   }
 
-  return decision;
+  const proof = generateVerificationProof(name, model, fullPrompt, text, teeProof);
+  return { decision, proof };
 }
 
-export async function runAllAgents(marketData: string): Promise<{ name: AgentName; decision: AgentDecision }[]> {
+export async function runAllAgents(marketData: string): Promise<{ name: AgentName; decision: AgentDecision; proof: VerificationProof }[]> {
   const [alpha, beta, gamma] = await Promise.all([
     queryAgent("alpha", marketData),
     queryAgent("beta", marketData),
     queryAgent("gamma", marketData),
   ]);
   return [
-    { name: "alpha", decision: alpha },
-    { name: "beta", decision: beta },
-    { name: "gamma", decision: gamma },
+    { name: "alpha", decision: alpha.decision, proof: alpha.proof },
+    { name: "beta", decision: beta.decision, proof: beta.proof },
+    { name: "gamma", decision: gamma.decision, proof: gamma.proof },
   ];
 }

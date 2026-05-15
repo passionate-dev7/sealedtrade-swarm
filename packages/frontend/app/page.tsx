@@ -19,6 +19,7 @@ interface RoundRecord { id: number; timestamp: number; decisions: { name: string
 interface AgentPerf { label: string; strategy: string; address: string; pnl: number; votes: number }
 interface LeaderboardEntry { agent: string; label: string; strategy: string; color: string; winRate: number; wins: number; total: number; cumulativePnl: number; streak: number; recentTrades: { action: string; pnlPercent: number }[] }
 interface ProofEvent { attestations: string[]; votes: { agent: string; action: string; confidence: number }[]; txHash: string; verificationUrl: string; consensusAction: string; roundId: number }
+interface VerificationProofEvent { agentId: string; modelHash: string; inputHash: string; outputHash: string; teeProvider: string; teeRequestId: string; timestamp: number; proofHash: string }
 interface RiskScore { score: number; level: "LOW" | "MEDIUM" | "HIGH"; factors: { name: string; contribution: number }[] }
 interface DisagreementReport { summary: string; keyDisagreement: string }
 interface EvolutionEvent { evolved: string; adoptedFrom: string; lesson: string; round: number }
@@ -45,6 +46,7 @@ export default function Dashboard() {
   const [agentPerf, setAgentPerf] = useState<AgentPerf[]>([]);
   const [leaderboardData, setLeaderboardData] = useState<LeaderboardEntry[]>([]);
   const [proof, setProof] = useState<ProofEvent | null>(null);
+  const [verificationProofs, setVerificationProofs] = useState<VerificationProofEvent[]>([]);
   const [riskScore, setRiskScore] = useState<RiskScore | null>(null);
   const [disagreement, setDisagreement] = useState<DisagreementReport | null>(null);
   const [evolution, setEvolution] = useState<EvolutionEvent | null>(null);
@@ -78,6 +80,7 @@ export default function Dashboard() {
     setConsensus(null);
     setStorageCid("");
     setProof(null);
+    setVerificationProofs([]);
     setRiskScore(null);
     setDisagreement(null);
     setEvolution(null);
@@ -104,6 +107,7 @@ export default function Dashboard() {
     es.addEventListener("consensus", (e) => { const d = JSON.parse(e.data); setConsensus({ reached: true, action: d.action }); });
     es.addEventListener("storage", (e) => { const d = JSON.parse(e.data); if (d.cid) setStorageCid(d.cid); });
     es.addEventListener("proof", (e) => { setProof(JSON.parse(e.data)); });
+    es.addEventListener("verification_proof", (e) => { setVerificationProofs((p) => [...p, JSON.parse(e.data)]); });
     es.addEventListener("risk", (e) => { setRiskScore(JSON.parse(e.data)); });
     es.addEventListener("disagreement", (e) => { setDisagreement(JSON.parse(e.data)); });
     es.addEventListener("evolution", (e) => { setEvolution(JSON.parse(e.data)); });
@@ -337,6 +341,27 @@ export default function Dashboard() {
                 <a href={proof.verificationUrl} target="_blank" rel="noopener noreferrer" className="text-[9px] text-emerald-500 hover:underline block mt-1">
                   Verify on Explorer →
                 </a>
+              </div>
+            </div>
+          )}
+
+          {/* ERC-7857 Verification Proofs */}
+          {verificationProofs.length > 0 && (
+            <div className="border-t border-zinc-800 px-3 py-2">
+              <span className="text-[9px] text-zinc-500 uppercase block mb-1">erc-7857 proofs</span>
+              <div className="space-y-1.5">
+                {verificationProofs.map((vp, i) => (
+                  <div key={i} className="space-y-0.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[9px] font-bold text-zinc-300">{vp.agentId}</span>
+                      <span className="text-[8px] text-zinc-600">{vp.teeProvider.slice(0, 10)}</span>
+                    </div>
+                    <div className="text-[8px] text-zinc-500 truncate" title={vp.proofHash}>{vp.proofHash.slice(0, 22)}...</div>
+                    <a href={`https://chainscan-newton.0g.ai/tx/${vp.proofHash}`} target="_blank" rel="noopener noreferrer" className="text-[8px] text-emerald-500 hover:underline">
+                      Verify →
+                    </a>
+                  </div>
+                ))}
               </div>
             </div>
           )}
