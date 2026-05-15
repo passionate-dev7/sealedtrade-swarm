@@ -192,7 +192,3 @@ contract ConsensusVault is Ownable, ReentrancyGuard {
         return oracleOutputs[roundId];
     }
 }
-function getOracleOutput(uint256 roundId) external view returns (OracleOutput memory) {
-        return oracleOutputs[roundId];
-    }
-}
