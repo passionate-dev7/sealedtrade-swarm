@@ -13,11 +13,11 @@
 - [x] Proof density script - Automated transaction generation for on-chain activity
 
 ## Planned (Next)
-- [ ] Multi-agent consensus algorithm - Weighted voting based on historical accuracy
-- [ ] Real market data feeds - Live price data from oracles
-- [ ] Agent performance tracking - Win rate, PnL simulation per agent
-- [ ] Round settlement with rewards - Distribute rewards to correct voters
-- [ ] 0G Storage for strategy persistence - Agents store/retrieve trading strategies
+- [x] Multi-agent consensus algorithm - Weighted voting based on historical accuracy
+- [x] Real market data feeds - Live price data from oracles
+- [x] Agent performance tracking - Win rate, PnL simulation per agent
+- [x] Round settlement with rewards - Distribute rewards to correct voters
+- [x] 0G Storage for strategy persistence - Agents store/retrieve trading strategies
 
 ## Ideas (Backlog)
 - Swarm intelligence visualization (consensus formation animation)
