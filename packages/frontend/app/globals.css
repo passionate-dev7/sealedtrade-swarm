@@ -3,12 +3,20 @@
 :root {
   --background: #09090b;
   --foreground: #f4f4f5;
+  --accent: #f59e0b;
+  --accent-dim: rgba(245, 158, 11, 0.25);
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-mono), ui-monospace, monospace;
+}
+
+/* Bloomberg terminal amber accent line */
+header {
+  border-bottom-color: rgba(245, 158, 11, 0.3) !important;
+  box-shadow: 0 1px 0 rgba(245, 158, 11, 0.1);
 }
 
 @keyframes blink {

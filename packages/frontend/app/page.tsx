@@ -176,7 +176,7 @@ export default function Dashboard() {
       {/* Header */}
       <header className="flex items-center justify-between px-4 py-2 border-b border-zinc-800 bg-zinc-900/80 shrink-0">
         <div className="flex items-center gap-4">
-          <span className="text-sm font-bold tracking-tight">SealedTrade</span>
+          <span className="text-sm font-bold tracking-tight text-amber-400">SealedTrade</span>
           <span className="text-[10px] text-zinc-500 border border-zinc-700 px-1.5 py-0.5">SWARM v0.1</span>
           <span className="text-[10px] text-zinc-500">Round #{currentRound?.toString() || roundId}</span>
         </div>
