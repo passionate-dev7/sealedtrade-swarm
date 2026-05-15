@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { serve } from "@hono/node-server";
 import { streamSSE } from "hono/streaming";
-import { queryAgent, runAllAgents, AGENT_META, recordTradeOutcome, getTradeMemory, type AgentName, type AgentDecision, type TeeProof } from "./agents.js";
+import { queryAgent, runAllAgents, AGENT_META, recordTradeOutcome, getTradeMemory, checkAndEvolve, getEvolutionLog, analyzeDisagreement, computeRiskScore, recordConsensusOutcome, type AgentName, type AgentDecision, type TeeProof, type EvolutionEvent, type DisagreementReport, type RiskScore } from "./agents.js";
 import { createRound, submitVote, submitVotes, tryExecute, getRoundStatus, getPerformance } from "./consensus.js";
 
 const app = new Hono();
@@ -196,6 +196,28 @@ app.get("/stream/:roundId", (c) => {
     // Feature 3: Update leaderboard
     updateLeaderboard(decisions, finalAction);
 
+    // --- NEW: Risk Score ---
+    const riskScore = computeRiskScore(decisions);
+    await stream.writeSSE({ data: JSON.stringify({ type: "risk_score", ...riskScore }), event: "risk" });
+
+    // --- NEW: Disagreement Analysis ---
+    if (!reached) {
+      const report = await analyzeDisagreement(decisions);
+      if (report) {
+        await stream.writeSSE({ data: JSON.stringify({ type: "disagreement", ...report }), event: "disagreement" });
+      }
+    }
+
+    // --- NEW: Strategy Evolution ---
+    const evolution = checkAndEvolve();
+    if (evolution) {
+      await stream.writeSSE({ data: JSON.stringify({ type: "evolution", ...evolution }), event: "evolution" });
+    }
+
+    // Record consensus outcome for risk tracking
+    const pnl = calculatePnl(finalAction);
+    recordConsensusOutcome(finalAction, pnl > 0);
+
     roundHistory.push({
       id: onChainRoundId,
       timestamp: Date.now(),
@@ -247,6 +269,9 @@ app.get("/agents", async (c) => {
     label: ["Alpha", "Beta", "Gamma"][i],
   })));
 });
+
+// Evolution log endpoint
+app.get("/evolution", (c) => c.json(getEvolutionLog()));
 
 // Feature 3: Leaderboard endpoint
 app.get("/leaderboard", async (c) => {

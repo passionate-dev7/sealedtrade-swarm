@@ -19,6 +19,9 @@ interface RoundRecord { id: number; timestamp: number; decisions: { name: string
 interface AgentPerf { label: string; strategy: string; address: string; pnl: number; votes: number }
 interface LeaderboardEntry { agent: string; label: string; strategy: string; color: string; winRate: number; wins: number; total: number; cumulativePnl: number; streak: number; recentTrades: { action: string; pnlPercent: number }[] }
 interface ProofEvent { attestations: string[]; votes: { agent: string; action: string; confidence: number }[]; txHash: string; verificationUrl: string; consensusAction: string; roundId: number }
+interface RiskScore { score: number; level: "LOW" | "MEDIUM" | "HIGH"; factors: { name: string; contribution: number }[] }
+interface DisagreementReport { summary: string; keyDisagreement: string }
+interface EvolutionEvent { evolved: string; adoptedFrom: string; lesson: string; round: number }
 
 function Timestamp({ ts }: { ts?: number }) {
   const t = ts ? new Date(ts) : new Date();
@@ -42,6 +45,9 @@ export default function Dashboard() {
   const [agentPerf, setAgentPerf] = useState<AgentPerf[]>([]);
   const [leaderboardData, setLeaderboardData] = useState<LeaderboardEntry[]>([]);
   const [proof, setProof] = useState<ProofEvent | null>(null);
+  const [riskScore, setRiskScore] = useState<RiskScore | null>(null);
+  const [disagreement, setDisagreement] = useState<DisagreementReport | null>(null);
+  const [evolution, setEvolution] = useState<EvolutionEvent | null>(null);
   const [connected, setConnected] = useState<boolean | null>(null);
   const esRef = useRef<EventSource | null>(null);
 
@@ -72,6 +78,9 @@ export default function Dashboard() {
     setConsensus(null);
     setStorageCid("");
     setProof(null);
+    setRiskScore(null);
+    setDisagreement(null);
+    setEvolution(null);
     setAgents({ alpha: { name: "alpha", status: "idle" }, beta: { name: "beta", status: "idle" }, gamma: { name: "gamma", status: "idle" } });
 
     const id = roundId;
@@ -95,6 +104,9 @@ export default function Dashboard() {
     es.addEventListener("consensus", (e) => { const d = JSON.parse(e.data); setConsensus({ reached: true, action: d.action }); });
     es.addEventListener("storage", (e) => { const d = JSON.parse(e.data); if (d.cid) setStorageCid(d.cid); });
     es.addEventListener("proof", (e) => { setProof(JSON.parse(e.data)); });
+    es.addEventListener("risk", (e) => { setRiskScore(JSON.parse(e.data)); });
+    es.addEventListener("disagreement", (e) => { setDisagreement(JSON.parse(e.data)); });
+    es.addEventListener("evolution", (e) => { setEvolution(JSON.parse(e.data)); });
 
     es.addEventListener("done", (e) => {
       const d = JSON.parse(e.data);
@@ -223,10 +235,34 @@ export default function Dashboard() {
               {consensus && !consensus.reached && (
                 <span className="text-[10px] text-zinc-500 ml-2">NO CONSENSUS - {consensus.action}</span>
               )}
+              {/* Risk Score Meter */}
+              {riskScore && (
+                <div className="flex items-center gap-1.5 ml-3">
+                  <span className="text-[9px] text-zinc-500">RISK</span>
+                  <div className="w-12 h-1.5 bg-zinc-800 overflow-hidden">
+                    <div className={`h-full transition-all ${riskScore.level === "LOW" ? "bg-emerald-500" : riskScore.level === "MEDIUM" ? "bg-amber-500" : "bg-red-500"}`} style={{ width: `${riskScore.score}%` }} />
+                  </div>
+                  <span className={`text-[9px] font-bold ${riskScore.level === "LOW" ? "text-emerald-500" : riskScore.level === "MEDIUM" ? "text-amber-500" : "text-red-500"}`}>{riskScore.score}</span>
+                </div>
+              )}
               {storageCid && (
                 <span className="text-[9px] text-zinc-600 ml-auto truncate max-w-[180px]" title={storageCid}>0G: {storageCid.slice(0, 12)}...</span>
               )}
             </div>
+            {/* Disagreement Report */}
+            {disagreement && (
+              <div className="mt-1.5 px-2 py-1 border border-amber-500/30 bg-amber-950/20 text-[10px]">
+                <span className="text-amber-500 font-bold">DISAGREEMENT:</span>{" "}
+                <span className="text-zinc-300">{disagreement.keyDisagreement}</span>
+              </div>
+            )}
+            {/* Evolution Event */}
+            {evolution && (
+              <div className="mt-1.5 px-2 py-1 border border-purple-500/30 bg-purple-950/20 text-[10px]">
+                <span className="text-purple-400 font-bold">EVOLVED:</span>{" "}
+                <span className="text-zinc-300">Agent {evolution.evolved} adopted strategy from {evolution.adoptedFrom} at round {evolution.round}</span>
+              </div>
+            )}
           </div>
 
           {/* History Table */}
