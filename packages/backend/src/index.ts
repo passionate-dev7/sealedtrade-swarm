@@ -86,31 +86,30 @@ app.post("/round/:id/analyze", async (c) => {
   return c.json({ roundId, decisions, consensusReached: executed });
 });
 
-// Fetch live market data with fallback
-async function fetchMarketData(): Promise<string> {
-  try {
-    const res = await fetch("https://api.coingecko.com/api/v3/simple/price?ids=ethereum&vs_currencies=usd&include_24hr_change=true&include_24hr_vol=true");
-    if (res.ok) {
-      const data = await res.json();
-      const price = data.ethereum.usd;
-      const change = data.ethereum.usd_24h_change?.toFixed(2);
-      const vol = (data.ethereum.usd_24h_vol / 1e9).toFixed(1);
-      return `ETH/USD: $${price.toLocaleString()} | 24h change: ${Number(change) >= 0 ? "+" : ""}${change}% | Volume: $${vol}B | Time: ${new Date().toISOString()}`;
-    }
-  } catch {}
-  // Fallback: randomized realistic data
-  const base = 3200 + Math.random() * 600;
-  const change = (Math.random() * 8 - 4).toFixed(2);
-  const vol = (12 + Math.random() * 10).toFixed(1);
-  const rsi = Math.floor(40 + Math.random() * 30);
-  return `ETH/USD: $${base.toFixed(0)} | 24h change: ${Number(change) >= 0 ? "+" : ""}${change}% | Volume: $${vol}B | RSI(14): ${rsi} | Time: ${new Date().toISOString()}`;
+// Dynamic market data using sine wave + noise for realistic price movement
+function getMarketData() {
+  const basePrice = 3400 + Math.sin(Date.now() / 60000) * 100;
+  const noise = (Math.random() - 0.5) * 50;
+  return {
+    price: Math.round((basePrice + noise) * 100) / 100,
+    change24h: Math.round((Math.sin(Date.now() / 120000) * 3 + noise / 100) * 100) / 100,
+    rsi: Math.round(50 + Math.sin(Date.now() / 90000) * 20 + Math.random() * 10),
+    volume: Math.random() > 0.5 ? "above_average" : "below_average",
+    timestamp: Date.now(),
+  };
+}
+
+function marketDataToPrompt(md: ReturnType<typeof getMarketData>): string {
+  const changeSign = md.change24h >= 0 ? "+" : "";
+  return `ETH/USD: $${md.price.toLocaleString()} | 24h change: ${changeSign}${md.change24h}% | RSI(14): ${md.rsi} | Volume: ${md.volume} | Time: ${new Date(md.timestamp).toISOString()}`;
 }
 
 // SSE endpoint - streams agent reasoning in real-time WITH on-chain transactions
 app.get("/stream/:roundId", (c) => {
   return streamSSE(c, async (stream) => {
-    const marketData = await fetchMarketData();
-    await stream.writeSSE({ data: JSON.stringify({ type: "market_data", data: marketData }), event: "market" });
+    const md = getMarketData();
+    const marketData = marketDataToPrompt(md);
+    await stream.writeSSE({ data: JSON.stringify({ type: "market_data", data: md }), event: "market" });
 
     // 1. Create round on-chain BEFORE agent analysis
     let onChainRoundId: number;

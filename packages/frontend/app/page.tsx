@@ -40,7 +40,7 @@ export default function Dashboard() {
   const [running, setRunning] = useState(false);
   const [history, setHistory] = useState<RoundRecord[]>([]);
   const [roundId, setRoundId] = useState(1);
-  const [marketData, setMarketData] = useState<string>("");
+  const [marketData, setMarketData] = useState<{ price: number; change24h: number; rsi: number; volume: string; timestamp: number } | null>(null);
   const [storageCid, setStorageCid] = useState<string>("");
   const [agentPerf, setAgentPerf] = useState<AgentPerf[]>([]);
   const [leaderboardData, setLeaderboardData] = useState<LeaderboardEntry[]>([]);
@@ -120,15 +120,6 @@ export default function Dashboard() {
     es.onerror = () => { setRunning(false); es.close(); };
   }, [roundId, fetchHistory, fetchAgents]);
 
-  // Parse market data string
-  const parsedMarket = (() => {
-    if (!marketData) return null;
-    const price = marketData.match(/\$([0-9,]+)/)?.[1] || "—";
-    const change = marketData.match(/change: ([+-]?[\d.]+%)/)?.[1] || "—";
-    const vol = marketData.match(/Volume: \$([^\s|]+)/)?.[1] || "—";
-    return { price, change, vol };
-  })();
-
   return (
     <div className="h-screen flex flex-col overflow-hidden">
       {/* Header */}
@@ -153,11 +144,12 @@ export default function Dashboard() {
       )}
       <div className="flex items-center gap-6 px-4 py-1.5 border-b border-zinc-800 bg-zinc-900/40 text-[11px] shrink-0">
         <span className="text-zinc-500">ETH/USD</span>
-        {parsedMarket ? (
+        {marketData ? (
           <>
-            <span className="text-zinc-100 font-bold">${parsedMarket.price}</span>
-            <span className={parsedMarket.change.startsWith("-") ? "text-red-500" : "text-emerald-500"}>{parsedMarket.change}</span>
-            <span className="text-zinc-500">Vol ${parsedMarket.vol}</span>
+            <span className="text-zinc-100 font-bold">${marketData.price.toLocaleString()}</span>
+            <span className={marketData.change24h < 0 ? "text-red-500" : "text-emerald-500"}>{marketData.change24h >= 0 ? "+" : ""}{marketData.change24h}%</span>
+            <span className="text-zinc-500">RSI {marketData.rsi}</span>
+            <span className="text-zinc-500">Vol: {marketData.volume}</span>
           </>
         ) : (
           <span className="text-zinc-600">awaiting data...</span>
