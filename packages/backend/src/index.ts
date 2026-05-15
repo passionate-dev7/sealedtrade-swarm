@@ -141,6 +141,22 @@ app.get("/stream/:roundId", (c) => {
       consensus: { reached, action: finalAction },
     });
 
+    // Store full round reasoning trace to 0G Storage
+    try {
+      const { storeReasoningTrace } = await import("./storage.js");
+      const roundTrace = JSON.stringify({
+        roundId: onChainRoundId,
+        timestamp: Date.now(),
+        marketData,
+        agents: decisions.map((d) => ({ name: d.name, action: d.decision.action, confidence: d.decision.confidence, reasoning: d.decision.reasoning, signals: d.decision.signals })),
+        consensus: { reached, action: finalAction },
+      });
+      const cid = await storeReasoningTrace(roundTrace);
+      await stream.writeSSE({ data: JSON.stringify({ type: "storage", cid, roundId: onChainRoundId }), event: "storage" });
+    } catch (err: any) {
+      await stream.writeSSE({ data: JSON.stringify({ type: "storage_error", error: err.message }), event: "storage" });
+    }
+
     await stream.writeSSE({ data: JSON.stringify({ type: "complete", reached, action: finalAction, decisions, onChainRoundId }), event: "done" });
   });
 });
@@ -158,6 +174,15 @@ app.get("/round/:id/status", async (c) => {
 app.get("/performance", async (c) => {
   const perf = await getPerformance();
   return c.json(perf);
+});
+
+app.get("/agents", async (c) => {
+  const perf = await getPerformance();
+  return c.json(perf.map((p, i) => ({
+    ...p,
+    strategy: ["Momentum", "Contrarian", "Sentiment"][i],
+    label: ["Alpha", "Beta", "Gamma"][i],
+  })));
 });
 
 serve({ fetch: app.fetch, port: 3001 }, (info) => {

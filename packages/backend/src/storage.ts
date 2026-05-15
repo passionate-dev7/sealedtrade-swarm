@@ -37,5 +37,5 @@ export async function storeReasoningTrace(trace: string): Promise<string> {
   const [tree, treeErr] = await memData.merkleTree();
   if (treeErr) throw new Error(`Merkle tree error: ${treeErr.message}`);
 
-  return tree!.rootHash();
+  return tree!.rootHash() as string;
 }
