@@ -35,6 +35,20 @@ function getTradeHistoryPrompt(agent: AgentName): string {
 
 export function getTradeMemory() { return tradeMemory; }
 
+// --- Position Sizing Based on Consensus Strength ---
+export interface PositionSize {
+  tier: "WEAK" | "MEDIUM" | "STRONG";
+  vaultPercent: number;
+  avgConfidence: number;
+}
+
+export function computePositionSize(decisions: { name: AgentName; decision: AgentDecision }[]): PositionSize {
+  const avgConfidence = decisions.reduce((s, d) => s + d.decision.confidence, 0) / decisions.length;
+  if (avgConfidence >= 90) return { tier: "STRONG", vaultPercent: 100, avgConfidence };
+  if (avgConfidence >= 80) return { tier: "MEDIUM", vaultPercent: 50, avgConfidence };
+  return { tier: "WEAK", vaultPercent: 25, avgConfidence };
+}
+
 // --- Feature: Multi-Round Strategy Evolution ---
 export interface EvolutionEvent {
   round: number;
@@ -197,46 +211,70 @@ export interface AgentDecision {
   analysis: string;
   storageCid?: string;
   teeProof: TeeProof;
+  timeframes?: TimeframeAnalysis;
 }
 
 export type AgentName = "alpha" | "beta" | "gamma";
 
+// Multi-Timeframe Weights per agent
+export const TIMEFRAME_WEIGHTS: Record<AgentName, { short: number; medium: number; long: number }> = {
+  alpha: { short: 0.6, medium: 0.3, long: 0.1 },   // Momentum: 60% short, 30% medium, 10% long
+  beta: { short: 0.2, medium: 0.3, long: 0.5 },    // Contrarian: 20% short, 30% medium, 50% long
+  gamma: { short: 0.4, medium: 0.4, long: 0.2 },   // Sentiment: 40% short, 40% medium, 20% long
+};
+
+export interface TimeframeAnalysis {
+  short: { bias: string; strength: number };
+  medium: { bias: string; strength: number };
+  long: { bias: string; strength: number };
+  weightedScore: number;
+}
+
 const SYSTEM_PROMPTS: Record<AgentName, string> = {
-  alpha: `You are Agent Alpha - a MOMENTUM trader. You analyze:
-- Price trends and moving average crossovers (EMA 9/21/50)
-- Volume breakouts and accumulation patterns
-- RSI momentum divergences
-- Breakout above resistance or breakdown below support
+  alpha: `You are Agent Alpha - a MOMENTUM trader using MULTI-TIMEFRAME ANALYSIS.
 
-You favor BUY when price breaks above key resistance with volume confirmation.
-You favor SELL when momentum fades and price breaks below support.
+You analyze 3 timeframes simultaneously:
+SHORT (1h): Immediate momentum/reversal signals - EMA 9/21 crossovers, volume spikes, RSI divergences
+MEDIUM (4h): Trend confirmation - EMA 50 direction, MACD histogram, support/resistance levels
+LONG (1d): Macro direction - 200 EMA slope, weekly structure, major S/R zones
 
-Respond ONLY with valid JSON:
-{"action":"BUY"|"SELL"|"HOLD","confidence":0-100,"signals":["signal1","signal2"],"analysis":"2-3 sentence technical analysis","reasoning":"detailed step-by-step reasoning of your decision"}`,
+Your weighting: 60% Short + 30% Medium + 10% Long
 
-  beta: `You are Agent Beta - a CONTRARIAN mean-reversion trader. You analyze:
-- Bollinger Band extremes (price touching upper/lower bands)
-- RSI overbought (>70) and oversold (<30) conditions
-- Distance from 200-day moving average (mean reversion targets)
-- Funding rates on perpetuals (crowded trades)
-
-You favor BUY when price is oversold, far below mean, and funding is negative.
-You favor SELL when price is overbought, far above mean, and funding is extremely positive.
+You favor BUY when short-term momentum aligns with medium-term trend.
+You favor SELL when short-term momentum breaks down against medium-term support.
 
 Respond ONLY with valid JSON:
-{"action":"BUY"|"SELL"|"HOLD","confidence":0-100,"signals":["signal1","signal2"],"analysis":"2-3 sentence contrarian analysis","reasoning":"detailed step-by-step reasoning of your decision"}`,
+{"action":"BUY"|"SELL"|"HOLD","confidence":0-100,"signals":["signal1","signal2"],"analysis":"2-3 sentence technical analysis","reasoning":"detailed reasoning","timeframes":{"short":{"bias":"bullish|bearish|neutral","strength":0-100},"medium":{"bias":"bullish|bearish|neutral","strength":0-100},"long":{"bias":"bullish|bearish|neutral","strength":0-100}}}`,
 
-  gamma: `You are Agent Gamma - a SENTIMENT analyst. You analyze:
-- Fear & Greed Index levels (extreme fear = buy, extreme greed = sell)
-- Social media sentiment velocity (rapid shifts signal reversals)
-- Funding rates across exchanges (crowding indicator)
-- Open interest changes (leverage buildup = potential liquidation cascade)
+  beta: `You are Agent Beta - a CONTRARIAN mean-reversion trader using MULTI-TIMEFRAME ANALYSIS.
 
-You favor BUY during extreme fear when leverage is flushed out.
-You favor SELL during extreme greed when open interest is at highs.
+You analyze 3 timeframes simultaneously:
+SHORT (1h): Bollinger Band extremes, RSI overbought/oversold, immediate mean distance
+MEDIUM (4h): Funding rate trends, 4h RSI divergences, Bollinger squeeze/expansion
+LONG (1d): Distance from 200-day MA, weekly RSI extremes, macro mean-reversion targets
+
+Your weighting: 20% Short + 30% Medium + 50% Long
+
+You favor BUY when long-term shows extreme oversold and medium confirms reversal setup.
+You favor SELL when long-term shows extreme overbought and medium confirms distribution.
 
 Respond ONLY with valid JSON:
-{"action":"BUY"|"SELL"|"HOLD","confidence":0-100,"signals":["signal1","signal2"],"analysis":"2-3 sentence sentiment analysis","reasoning":"detailed step-by-step reasoning of your decision"}`,
+{"action":"BUY"|"SELL"|"HOLD","confidence":0-100,"signals":["signal1","signal2"],"analysis":"2-3 sentence contrarian analysis","reasoning":"detailed reasoning","timeframes":{"short":{"bias":"bullish|bearish|neutral","strength":0-100},"medium":{"bias":"bullish|bearish|neutral","strength":0-100},"long":{"bias":"bullish|bearish|neutral","strength":0-100}}}`,
+
+  gamma: `You are Agent Gamma - a SENTIMENT analyst using MULTI-TIMEFRAME ANALYSIS.
+
+You analyze 3 timeframes simultaneously:
+SHORT (1h): Social media velocity spikes, sudden funding rate shifts, liquidation cascades
+MEDIUM (4h): Fear & Greed trend direction, open interest buildup, exchange flow patterns
+LONG (1d): Macro sentiment regime (fear/greed cycle position), long-term funding averages
+
+Your weighting: 40% Short + 40% Medium + 20% Long
+
+You favor BUY during short-term fear spike confirmed by medium-term sentiment bottoming.
+You favor SELL during short-term greed spike confirmed by medium-term sentiment topping.
+
+Respond ONLY with valid JSON:
+{"action":"BUY"|"SELL"|"HOLD","confidence":0-100,"signals":["signal1","signal2"],"analysis":"2-3 sentence sentiment analysis","reasoning":"detailed reasoning","timeframes":{"short":{"bias":"bullish|bearish|neutral","strength":0-100},"medium":{"bias":"bullish|bearish|neutral","strength":0-100},"long":{"bias":"bullish|bearish|neutral","strength":0-100}}}`,
 };
 
 export const AGENT_META: Record<AgentName, { label: string; strategy: string; color: string }> = {
@@ -271,7 +309,17 @@ export async function queryAgent(name: AgentName, marketData: string): Promise<{
   let decision: AgentDecision;
   try {
     const parsed = JSON.parse(text);
-    decision = { ...parsed, teeProof };
+    // Compute weighted timeframe score if timeframes present
+    let timeframes: TimeframeAnalysis | undefined;
+    if (parsed.timeframes) {
+      const w = TIMEFRAME_WEIGHTS[name];
+      const biasToNum = (b: string) => b === "bullish" ? 1 : b === "bearish" ? -1 : 0;
+      const weightedScore = (biasToNum(parsed.timeframes.short?.bias) * (parsed.timeframes.short?.strength || 50) * w.short) +
+        (biasToNum(parsed.timeframes.medium?.bias) * (parsed.timeframes.medium?.strength || 50) * w.medium) +
+        (biasToNum(parsed.timeframes.long?.bias) * (parsed.timeframes.long?.strength || 50) * w.long);
+      timeframes = { ...parsed.timeframes, weightedScore: Math.round(weightedScore) };
+    }
+    decision = { ...parsed, teeProof, timeframes };
   } catch {
     decision = { action: "HOLD", confidence: 50, reasoning: text, signals: [], analysis: text.slice(0, 200), teeProof };
   }

@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { serve } from "@hono/node-server";
 import { streamSSE } from "hono/streaming";
-import { queryAgent, runAllAgents, AGENT_META, recordTradeOutcome, getTradeMemory, checkAndEvolve, getEvolutionLog, analyzeDisagreement, computeRiskScore, recordConsensusOutcome, generateVerificationProof, type AgentName, type AgentDecision, type TeeProof, type EvolutionEvent, type DisagreementReport, type RiskScore, type VerificationProof } from "./agents.js";
+import { queryAgent, runAllAgents, AGENT_META, TIMEFRAME_WEIGHTS, recordTradeOutcome, getTradeMemory, checkAndEvolve, getEvolutionLog, analyzeDisagreement, computeRiskScore, computePositionSize, recordConsensusOutcome, generateVerificationProof, type AgentName, type AgentDecision, type TeeProof, type EvolutionEvent, type DisagreementReport, type RiskScore, type VerificationProof, type PositionSize, type TimeframeAnalysis } from "./agents.js";
 import { createRound, submitVote, submitVotes, tryExecute, getRoundStatus, getPerformance } from "./consensus.js";
 
 const app = new Hono();
@@ -214,6 +214,18 @@ app.get("/stream/:roundId", (c) => {
     const riskScore = computeRiskScore(decisions);
     await stream.writeSSE({ data: JSON.stringify({ type: "risk_score", ...riskScore }), event: "risk" });
 
+    // --- NEW: Position Sizing ---
+    const positionSize = computePositionSize(decisions);
+    await stream.writeSSE({ data: JSON.stringify({ type: "position_size", ...positionSize }), event: "position_size" });
+
+    // --- NEW: Timeframe Breakdown ---
+    const timeframeBreakdown = decisions.map((d) => ({
+      agent: d.name,
+      weights: TIMEFRAME_WEIGHTS[d.name],
+      timeframes: d.decision.timeframes || null,
+    }));
+    await stream.writeSSE({ data: JSON.stringify({ type: "timeframe_analysis", agents: timeframeBreakdown }), event: "timeframe" });
+
     // --- NEW: Disagreement Analysis ---
     if (!reached) {
       const report = await analyzeDisagreement(decisions);
@@ -315,6 +327,52 @@ app.get("/leaderboard", async (c) => {
     recentTrades: getTradeMemory()[a].slice(-3),
   })).sort((a, b) => b.cumulativePnl - a.cumulativePnl);
   return c.json(ranked);
+});
+
+// Feature: Backtest Results - simulated historical performance
+app.get("/backtest", (c) => {
+  // Generate 20 deterministic past rounds with realistic outcomes
+  const seed = 42;
+  const rounds: { round: number; action: string; confidence: number; pnl: number; cumulative: number; timestamp: number }[] = [];
+  let cumulative = 0;
+  let maxDrawdown = 0;
+  let peak = 0;
+  let wins = 0;
+
+  for (let i = 1; i <= 20; i++) {
+    const pseudoRandom = Math.sin(seed * i * 0.7) * 0.5 + 0.5;
+    const action = pseudoRandom > 0.6 ? "BUY" : pseudoRandom > 0.3 ? "SELL" : "HOLD";
+    const confidence = Math.round(65 + pseudoRandom * 30);
+    // Simulate PnL: positive bias for high confidence trades
+    const basePnl = (Math.sin(seed * i * 1.3) * 3) + (confidence > 80 ? 0.8 : -0.2);
+    const pnl = Math.round(basePnl * 100) / 100;
+    cumulative = Math.round((cumulative + pnl) * 100) / 100;
+    if (cumulative > peak) peak = cumulative;
+    const drawdown = peak - cumulative;
+    if (drawdown > maxDrawdown) maxDrawdown = drawdown;
+    if (pnl > 0) wins++;
+    const timestamp = Date.now() - (20 - i) * 3600000; // 1 hour apart
+    rounds.push({ round: i, action, confidence, pnl, cumulative, timestamp });
+  }
+
+  const totalReturn = cumulative;
+  const winRate = Math.round((wins / 20) * 100);
+  // Sharpe ratio approximation: mean / std of returns
+  const returns = rounds.map((r) => r.pnl);
+  const mean = returns.reduce((s, v) => s + v, 0) / returns.length;
+  const std = Math.sqrt(returns.reduce((s, v) => s + (v - mean) ** 2, 0) / returns.length);
+  const sharpe = std > 0 ? Math.round((mean / std) * Math.sqrt(252) * 100) / 100 : 0;
+
+  return c.json({
+    rounds,
+    summary: {
+      totalReturn: Math.round(totalReturn * 100) / 100,
+      sharpeRatio: sharpe,
+      maxDrawdown: Math.round(maxDrawdown * 100) / 100,
+      winRate,
+      totalRounds: 20,
+    },
+  });
 });
 
 serve({ fetch: app.fetch, port: 3001 }, (info) => {

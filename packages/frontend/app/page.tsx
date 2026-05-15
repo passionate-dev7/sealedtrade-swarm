@@ -23,6 +23,11 @@ interface VerificationProofEvent { agentId: string; modelHash: string; inputHash
 interface RiskScore { score: number; level: "LOW" | "MEDIUM" | "HIGH"; factors: { name: string; contribution: number }[] }
 interface DisagreementReport { summary: string; keyDisagreement: string }
 interface EvolutionEvent { evolved: string; adoptedFrom: string; lesson: string; round: number }
+interface PositionSizeEvent { tier: "WEAK" | "MEDIUM" | "STRONG"; vaultPercent: number; avgConfidence: number }
+interface TimeframeData { agent: string; weights: { short: number; medium: number; long: number }; timeframes: { short: { bias: string; strength: number }; medium: { bias: string; strength: number }; long: { bias: string; strength: number }; weightedScore: number } | null }
+interface BacktestSummary { totalReturn: number; sharpeRatio: number; maxDrawdown: number; winRate: number; totalRounds: number }
+interface BacktestRound { round: number; action: string; confidence: number; pnl: number; cumulative: number; timestamp: number }
+interface BacktestData { rounds: BacktestRound[]; summary: BacktestSummary }
 
 function Timestamp({ ts }: { ts?: number }) {
   const t = ts ? new Date(ts) : new Date();
@@ -76,6 +81,9 @@ export default function Dashboard() {
   const [riskScore, setRiskScore] = useState<RiskScore | null>(null);
   const [disagreement, setDisagreement] = useState<DisagreementReport | null>(null);
   const [evolution, setEvolution] = useState<EvolutionEvent | null>(null);
+  const [positionSize, setPositionSize] = useState<PositionSizeEvent | null>(null);
+  const [timeframeData, setTimeframeData] = useState<TimeframeData[]>([]);
+  const [backtest, setBacktest] = useState<BacktestData | null>(null);
   const [connected, setConnected] = useState<boolean | null>(null);
   const [consensusFlash, setConsensusFlash] = useState(false);
   const esRef = useRef<EventSource | null>(null);
@@ -89,6 +97,7 @@ export default function Dashboard() {
   const fetchAgents = useCallback(async () => {
     try { const r = await fetch(`${API}/agents`); if (r.ok) setAgentPerf(await r.json()); } catch {}
     try { const r = await fetch(`${API}/leaderboard`); if (r.ok) setLeaderboardData(await r.json()); } catch {}
+    try { const r = await fetch(`${API}/backtest`); if (r.ok) setBacktest(await r.json()); } catch {}
   }, []);
 
   useEffect(() => { fetchHistory(); fetchAgents(); }, [fetchHistory, fetchAgents]);
@@ -111,6 +120,8 @@ export default function Dashboard() {
     setRiskScore(null);
     setDisagreement(null);
     setEvolution(null);
+    setPositionSize(null);
+    setTimeframeData([]);
     setAgents({ alpha: { name: "alpha", status: "idle" }, beta: { name: "beta", status: "idle" }, gamma: { name: "gamma", status: "idle" } });
 
     const id = roundId;
@@ -136,6 +147,8 @@ export default function Dashboard() {
     es.addEventListener("proof", (e) => { setProof(JSON.parse(e.data)); });
     es.addEventListener("verification_proof", (e) => { setVerificationProofs((p) => [...p, JSON.parse(e.data)]); });
     es.addEventListener("risk", (e) => { setRiskScore(JSON.parse(e.data)); });
+    es.addEventListener("position_size", (e) => { setPositionSize(JSON.parse(e.data)); });
+    es.addEventListener("timeframe", (e) => { setTimeframeData(JSON.parse(e.data).agents); });
     es.addEventListener("disagreement", (e) => { setDisagreement(JSON.parse(e.data)); });
     es.addEventListener("evolution", (e) => { setEvolution(JSON.parse(e.data)); });
 
@@ -289,6 +302,16 @@ export default function Dashboard() {
                   <span className={`text-[9px] font-bold ${riskScore.level === "LOW" ? "text-emerald-500" : riskScore.level === "MEDIUM" ? "text-amber-500" : "text-red-500"}`}>{riskScore.score}</span>
                 </div>
               )}
+              {/* Position Sizing */}
+              {positionSize && (
+                <div className="flex items-center gap-1.5 ml-3">
+                  <span className="text-[9px] text-zinc-500">SIZE</span>
+                  <span className={`text-[9px] font-bold px-1.5 py-0.5 border ${positionSize.tier === "STRONG" ? "text-emerald-400 border-emerald-500/40 bg-emerald-950/30" : positionSize.tier === "MEDIUM" ? "text-amber-400 border-amber-500/40 bg-amber-950/30" : "text-zinc-400 border-zinc-600 bg-zinc-900/30"}`}>
+                    {positionSize.vaultPercent}% VAULT
+                  </span>
+                  <span className="text-[8px] text-zinc-500">({positionSize.tier})</span>
+                </div>
+              )}
               {storageCid && (
                 <span className="text-[9px] text-zinc-600 ml-auto truncate max-w-[180px]" title={storageCid}>0G: {storageCid.slice(0, 12)}...</span>
               )}
@@ -314,6 +337,24 @@ export default function Dashboard() {
               <div className="mt-1.5 px-2 py-1 border border-purple-500/30 bg-purple-950/20 text-[10px]">
                 <span className="text-purple-400 font-bold">EVOLVED:</span>{" "}
                 <span className="text-zinc-300">Agent {evolution.evolved} adopted strategy from {evolution.adoptedFrom} at round {evolution.round}</span>
+              </div>
+            )}
+            {/* Multi-Timeframe Breakdown */}
+            {timeframeData.length > 0 && timeframeData.some((t) => t.timeframes) && (
+              <div className="mt-1.5 grid grid-cols-3 gap-1">
+                {timeframeData.map((t) => (
+                  <div key={t.agent} className="px-2 py-1 border border-zinc-700/50 bg-zinc-900/50 text-[9px]">
+                    <span className="text-zinc-400 font-bold uppercase">{t.agent}</span>
+                    {t.timeframes && (
+                      <div className="mt-0.5 space-y-0.5">
+                        <div className="flex justify-between"><span className="text-zinc-500">1h</span><span className={t.timeframes.short.bias === "bullish" ? "text-emerald-500" : t.timeframes.short.bias === "bearish" ? "text-red-500" : "text-zinc-500"}>{t.timeframes.short.bias} {t.timeframes.short.strength}%</span></div>
+                        <div className="flex justify-between"><span className="text-zinc-500">4h</span><span className={t.timeframes.medium.bias === "bullish" ? "text-emerald-500" : t.timeframes.medium.bias === "bearish" ? "text-red-500" : "text-zinc-500"}>{t.timeframes.medium.bias} {t.timeframes.medium.strength}%</span></div>
+                        <div className="flex justify-between"><span className="text-zinc-500">1d</span><span className={t.timeframes.long.bias === "bullish" ? "text-emerald-500" : t.timeframes.long.bias === "bearish" ? "text-red-500" : "text-zinc-500"}>{t.timeframes.long.bias} {t.timeframes.long.strength}%</span></div>
+                        <div className="flex justify-between border-t border-zinc-800 pt-0.5"><span className="text-zinc-500">score</span><span className={t.timeframes.weightedScore > 0 ? "text-emerald-400" : t.timeframes.weightedScore < 0 ? "text-red-400" : "text-zinc-400"}>{t.timeframes.weightedScore > 0 ? "+" : ""}{t.timeframes.weightedScore}</span></div>
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -385,6 +426,31 @@ export default function Dashboard() {
               </div>
             ))}
           </div>
+
+          {/* Backtest Performance */}
+          {backtest && (
+            <div className="border-t border-zinc-800 px-3 py-2">
+              <span className="text-[9px] text-zinc-500 uppercase block mb-1">backtest (20 rounds)</span>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[9px] mb-2">
+                <div><span className="text-zinc-500">Return:</span> <span className={backtest.summary.totalReturn >= 0 ? "text-emerald-400" : "text-red-400"}>{backtest.summary.totalReturn >= 0 ? "+" : ""}{backtest.summary.totalReturn}%</span></div>
+                <div><span className="text-zinc-500">Sharpe:</span> <span className="text-zinc-300">{backtest.summary.sharpeRatio}</span></div>
+                <div><span className="text-zinc-500">Win Rate:</span> <span className="text-zinc-300">{backtest.summary.winRate}%</span></div>
+                <div><span className="text-zinc-500">Max DD:</span> <span className="text-red-400">-{backtest.summary.maxDrawdown}%</span></div>
+              </div>
+              {/* Mini Equity Curve */}
+              <div className="h-12 flex items-end gap-px">
+                {backtest.rounds.map((r, i) => {
+                  const max = Math.max(...backtest.rounds.map((x) => Math.abs(x.cumulative)), 1);
+                  const height = Math.max(2, Math.abs(r.cumulative) / max * 40);
+                  return (
+                    <div key={i} className="flex-1 flex flex-col justify-end">
+                      <div className={`w-full rounded-sm ${r.cumulative >= 0 ? "bg-emerald-500/70" : "bg-red-500/70"}`} style={{ height: `${height}px` }} title={`R${r.round}: ${r.cumulative}%`} />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Proof Trail */}
           {proof && (
