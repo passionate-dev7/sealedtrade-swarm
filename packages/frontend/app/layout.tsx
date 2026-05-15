@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "SealedTrade Swarm",
-  description: "Multi-agent consensus trading with TEE attestation",
+  description: "Multi-agent sealed inference with live consensus visualization",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
