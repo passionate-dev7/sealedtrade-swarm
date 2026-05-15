@@ -16,7 +16,7 @@ export const consensusVaultAbi = [
       { name: "roundId", type: "uint256" },
       { name: "action", type: "uint8" },
       { name: "confidence", type: "uint8" },
-      { name: "attestationHash", type: "bytes32" },
+      { name: "teeSignature", type: "bytes" },
     ],
     outputs: [],
   },
@@ -24,7 +24,10 @@ export const consensusVaultAbi = [
     name: "executeIfConsensus",
     type: "function",
     stateMutability: "nonpayable",
-    inputs: [{ name: "roundId", type: "uint256" }],
+    inputs: [
+      { name: "roundId", type: "uint256" },
+      { name: "priceAtConsensus", type: "int256" },
+    ],
     outputs: [{ name: "executed", type: "bool" }],
   },
   {
@@ -32,18 +35,7 @@ export const consensusVaultAbi = [
     type: "function",
     stateMutability: "view",
     inputs: [{ name: "roundId", type: "uint256" }],
-    outputs: [
-      {
-        name: "votes",
-        type: "tuple[]",
-        components: [
-          { name: "agent", type: "address" },
-          { name: "action", type: "uint8" },
-          { name: "confidence", type: "uint8" },
-          { name: "attestationHash", type: "bytes32" },
-        ],
-      },
-    ],
+    outputs: [{ name: "voters", type: "address[]" }],
   },
   {
     name: "getAgentPerformance",
@@ -51,9 +43,8 @@ export const consensusVaultAbi = [
     stateMutability: "view",
     inputs: [{ name: "agent", type: "address" }],
     outputs: [
-      { name: "totalTrades", type: "uint256" },
-      { name: "successfulTrades", type: "uint256" },
-      { name: "totalPnL", type: "int256" },
+      { name: "totalPnl", type: "int256" },
+      { name: "totalVotes", type: "uint256" },
     ],
   },
 ] as const;

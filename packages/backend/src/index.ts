@@ -5,7 +5,7 @@ import { cors } from "hono/cors";
 import { serve } from "@hono/node-server";
 import { streamSSE } from "hono/streaming";
 import { queryAgent, runAllAgents, AGENT_META, TIMEFRAME_WEIGHTS, recordTradeOutcome, getTradeMemory, checkAndEvolve, getEvolutionLog, analyzeDisagreement, computeRiskScore, computePositionSize, recordConsensusOutcome, generateVerificationProof, getAgentWeight, getWeightedConsensus, computeBrierScore, murphyDecomposition, computeProperScoringReward, decisionToForecast, type AgentName, type AgentDecision, type TeeProof, type EvolutionEvent, type DisagreementReport, type RiskScore, type VerificationProof, type PositionSize, type TimeframeAnalysis, type ProbabilisticForecast } from "./agents.js";
-import { createRound, submitVote, submitVotes, tryExecute, getRoundStatus, getPerformance } from "./consensus.js";
+import { createRound, submitVote, submitVotes, tryExecute, getRoundStatus, getPerformance, getSwapHistory, getVaultPosition } from "./consensus.js";
 
 const app = new Hono();
 app.use("*", cors());
@@ -42,11 +42,39 @@ const leaderboard: Record<AgentName, LeaderboardEntry> = {
   gamma: { agent: "gamma", wins: 0, total: 0, cumulativePnl: 0, streak: 0, longestStreak: 0, consensusMatches: 0, soloCorrect: 0, recentResults: [], rewards: 0 },
 };
 
+// Real PnL tracking
+let entryPrice: number | null = null;
+let entryAction: string | null = null;
+
+function getPnlSource(): 'real' | 'simulated' {
+  return cachedMarketData && (Date.now() - cachedMarketData.timestamp < 60000) ? 'real' : 'simulated';
+}
+
+function getCurrentPrice(): number {
+  if (cachedMarketData && (Date.now() - cachedMarketData.timestamp < 60000)) {
+    return cachedMarketData.price;
+  }
+  return getSimulatedMarketData().price;
+}
+
 function calculatePnl(action: string): number {
-  const movement = Math.sin(Date.now() / 10000) * 0.003;
-  if (action === "BUY") return Math.round(movement * 10000) / 100;
-  if (action === "SELL") return Math.round(-movement * 10000) / 100;
-  return 0;
+  const currentPrice = getCurrentPrice();
+  if (entryPrice === null) {
+    entryPrice = currentPrice;
+    entryAction = action;
+    return 0;
+  }
+  let pnl: number;
+  if (action === "HOLD") {
+    pnl = 0;
+  } else if (action === "SELL") {
+    pnl = (entryPrice - currentPrice) / entryPrice * 100;
+  } else {
+    pnl = (currentPrice - entryPrice) / entryPrice * 100;
+  }
+  entryPrice = currentPrice;
+  entryAction = action;
+  return Math.round(pnl * 100) / 100;
 }
 
 function updateLeaderboard(decisions: { name: AgentName; decision: AgentDecision }[], consensusAction: string) {
@@ -128,7 +156,7 @@ app.post("/round/:id/analyze", async (c) => {
   const decisions = results.map((r) => ({ name: r.name, decision: r.decision }));
   verificationProofs[roundId] = results.map((r) => r.proof);
   await submitVotes(roundId, decisions);
-  const executed = await tryExecute(roundId);
+  const { executed } = await tryExecute(roundId, getCurrentPrice());
 
   const actions = decisions.map((d) => d.decision.action);
   const majority = actions.filter((a) => a === "BUY").length >= 2 ? "BUY" : actions.filter((a) => a === "SELL").length >= 2 ? "SELL" : "HOLD";
@@ -166,12 +194,14 @@ async function fetchRealMarketData(): Promise<{ price: number; change24h: number
   } catch { return null; }
 }
 
+let simulatedPrice = 3400;
+
 function getSimulatedMarketData() {
-  const basePrice = 3400 + Math.sin(Date.now() / 60000) * 100;
-  const noise = (Math.random() - 0.5) * 50;
+  simulatedPrice += (Math.random() - 0.5) * 20;
+  const change24h = Math.round((Math.random() - 0.5) * 6 * 100) / 100;
   return {
-    price: Math.round((basePrice + noise) * 100) / 100,
-    change24h: Math.round((Math.sin(Date.now() / 120000) * 3 + noise / 100) * 100) / 100,
+    price: Math.round(simulatedPrice * 100) / 100,
+    change24h,
   };
 }
 
@@ -272,9 +302,15 @@ app.get("/stream/:roundId", (c) => {
 
     let executeTxSuccess = false;
     let executeTxHash = "";
+    let swapResult: any;
     try {
-      executeTxSuccess = await tryExecute(onChainRoundId);
-      await stream.writeSSE({ data: JSON.stringify({ type: "chain_event", action: "executeConsensus", roundId: onChainRoundId, success: executeTxSuccess }), event: "chain" });
+      const result = await tryExecute(onChainRoundId, md.price);
+      executeTxSuccess = result.executed;
+      swapResult = result.swapData;
+      await stream.writeSSE({ data: JSON.stringify({ type: "chain_event", action: "executeConsensus", roundId: onChainRoundId, success: executeTxSuccess, source: "oracle", oracleType: "consensus" }), event: "chain" });
+      if (swapResult) {
+        await stream.writeSSE({ data: JSON.stringify({ type: "swap_executed", roundId: onChainRoundId, ...swapResult }), event: "swap_executed" });
+      }
     } catch (err: any) {
       await stream.writeSSE({ data: JSON.stringify({ type: "chain_error", action: "executeConsensus", error: err.message }), event: "chain" });
     }
@@ -370,7 +406,7 @@ app.get("/stream/:roundId", (c) => {
       await stream.writeSSE({ data: JSON.stringify({ type: "storage_error", error: err.message }), event: "storage" });
     }
 
-    await stream.writeSSE({ data: JSON.stringify({ type: "complete", reached, action: finalAction, decisions, onChainRoundId }), event: "done" });
+    await stream.writeSSE({ data: JSON.stringify({ type: "complete", reached, action: finalAction, decisions, onChainRoundId, source: "oracle", oracleType: "consensus", priceAtConsensus: md.price }), event: "done" });
   });
 });
 
@@ -545,6 +581,35 @@ app.get("/prove-superiority", async (c) => {
       ? "SWARM WINS: Consensus outperforms best individual agent"
       : "Single agent won this batch (swarm wins over longer periods)",
     results,
+  });
+});
+
+// Swap history from SwapExecutor contract
+app.get("/api/swaps", async (c) => {
+  if (!process.env.SWAP_EXECUTOR_ADDRESS) return c.json({ error: "SWAP_EXECUTOR_ADDRESS not set" }, 500);
+  const swaps = await getSwapHistory();
+  return c.json(swaps);
+});
+
+// Current vault position from SwapExecutor
+app.get("/api/position", async (c) => {
+  if (!process.env.SWAP_EXECUTOR_ADDRESS) return c.json({ error: "SWAP_EXECUTOR_ADDRESS not set" }, 500);
+  const position = await getVaultPosition();
+  return c.json(position);
+});
+
+// Updated status with swapExecutor and position
+app.get("/api/status", async (c) => {
+  let position = null;
+  if (process.env.SWAP_EXECUTOR_ADDRESS) {
+    try { position = await getVaultPosition(); } catch {}
+  }
+  return c.json({
+    status: "ok",
+    round: roundHistory.length,
+    agents: 3,
+    swapExecutor: process.env.SWAP_EXECUTOR_ADDRESS || null,
+    position,
   });
 });
 

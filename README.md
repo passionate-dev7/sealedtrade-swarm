@@ -131,7 +131,7 @@ SealedTrade uses a **proper scoring rule** (Brier score) to incentivize honest p
 
 **Why this matters:** An agent that always reports 100% confidence gets *punished* when wrong. The mathematically optimal strategy is to report your true probability estimate - no gaming possible.
 
-**Academic basis:** Brier (1950) proper scoring rule + Murphy (1973) decomposition. Novel application: first on-chain proper scoring for TEE-sealed AI trading agents.
+**Academic basis:** Brier (1950) proper scoring rule + Murphy (1973) decomposition. Novel application: first on-chain proper scoring for TEE-sealed AI consensus agents.
 
 ---
 
@@ -206,5 +206,8 @@ packages/
 ---
 
 ## License
+
+MIT
+e
 
 MIT

@@ -1,10 +1,10 @@
 import { ethers } from "ethers";
-import type { AgentDecision, TeeProof } from "./agents.js";
+import type { AgentDecision } from "./agents.js";
 
 const ABI = [
   "function createRound(bytes32 marketDataHash) external returns (uint256)",
-  "function submitVote(uint256 roundId, uint8 action, uint8 confidence, bytes32 teeAttestation) external",
-  "function executeIfConsensus(uint256 roundId) external returns (bool)",
+  "function submitVote(uint256 roundId, uint8 action, uint8 confidence, bytes teeSignature) external",
+  "function executeIfConsensus(uint256 roundId, int256 priceAtConsensus) external returns (bool)",
   "function recordOutcome(uint256 roundId, int256 pnl) external",
   "function getAgentPerformance(address agent) external view returns (int256 totalPnl, uint256 totalVotes)",
   "function getRoundVotes(uint256 roundId) external view returns (address[])",
@@ -38,16 +38,27 @@ export async function createRound(marketData: string): Promise<number> {
   return Number(await contract.currentRound());
 }
 
-function computeTeeAttestation(proof: TeeProof): string {
-  return ethers.keccak256(ethers.solidityPacked(["string", "string"], [proof.provider, proof.requestId]));
+function getAgentTeeKeys() {
+  return [process.env.AGENT_A_TEE_KEY!, process.env.AGENT_B_TEE_KEY!, process.env.AGENT_C_TEE_KEY!];
+}
+
+async function signTeeAttestation(roundId: number, actionNum: number, confidence: number, agentAddress: string, teePrivateKey: string): Promise<string> {
+  const hash = ethers.solidityPackedKeccak256(
+    ["uint256", "uint8", "uint8", "address"],
+    [roundId, actionNum, confidence, agentAddress]
+  );
+  const teeSigner = new ethers.Wallet(teePrivateKey);
+  return teeSigner.signMessage(ethers.getBytes(hash));
 }
 
 export async function submitVotes(roundId: number, decisions: { name: string; decision: AgentDecision }[]) {
   const wallets = getAgentWallets();
+  const teeKeys = getAgentTeeKeys();
   const txs = decisions.map(async (d, i) => {
     const contract = getContract(wallets[i]);
-    const attestation = computeTeeAttestation(d.decision.teeProof);
-    const tx = await contract.submitVote(roundId, ACTION_MAP[d.decision.action], d.decision.confidence, attestation);
+    const actionNum = ACTION_MAP[d.decision.action];
+    const sig = await signTeeAttestation(roundId, actionNum, d.decision.confidence, wallets[i].address, teeKeys[i]);
+    const tx = await contract.submitVote(roundId, actionNum, d.decision.confidence, sig);
     return tx.wait();
   });
   await Promise.all(txs);
@@ -55,20 +66,59 @@ export async function submitVotes(roundId: number, decisions: { name: string; de
 
 export async function submitVote(roundId: number, agentIndex: number, name: string, decision: AgentDecision) {
   const wallets = getAgentWallets();
+  const teeKeys = getAgentTeeKeys();
   const contract = getContract(wallets[agentIndex]);
-  const attestation = computeTeeAttestation(decision.teeProof);
-  const tx = await contract.submitVote(roundId, ACTION_MAP[decision.action], decision.confidence, attestation);
+  const actionNum = ACTION_MAP[decision.action];
+  const sig = await signTeeAttestation(roundId, actionNum, decision.confidence, wallets[agentIndex].address, teeKeys[agentIndex]);
+  const tx = await contract.submitVote(roundId, actionNum, decision.confidence, sig);
   await tx.wait();
   return tx.hash;
 }
 
-export async function tryExecute(roundId: number): Promise<boolean> {
+export async function tryExecute(roundId: number, priceAtConsensus: number): Promise<{ executed: boolean; swapData?: any }> {
   const provider = getProvider();
   const owner = new ethers.Wallet(process.env.DEPLOYER_PRIVATE_KEY!, provider);
   const contract = getContract(owner);
-  const tx = await contract.executeIfConsensus(roundId);
+  const priceScaled = BigInt(Math.round(priceAtConsensus * 100));
+  const tx = await contract.executeIfConsensus(roundId, priceScaled);
   const receipt = await tx.wait();
-  return receipt.status === 1;
+  const executed = receipt.status === 1;
+  let swapData: any;
+  if (executed && process.env.SWAP_EXECUTOR_ADDRESS) {
+    try {
+      const pos = await getVaultPosition();
+      swapData = { position: pos, roundId };
+    } catch {}
+  }
+  return { executed, swapData };
+}
+
+const SWAP_EXECUTOR_ABI = [
+  "function swapHistory(uint256) view returns (uint256 roundId, uint8 action, uint256 amountIn, uint256 amountOut, uint256 timestamp)",
+  "function swapCount() view returns (uint256)",
+  "function getPosition() view returns (int256 net, uint256 wethBalance, uint256 usdcBalance)",
+];
+
+function getSwapExecutorContract() {
+  const provider = getProvider();
+  return new ethers.Contract(process.env.SWAP_EXECUTOR_ADDRESS!, SWAP_EXECUTOR_ABI, provider);
+}
+
+export async function getSwapHistory() {
+  const contract = getSwapExecutorContract();
+  const count = Number(await contract.swapCount());
+  const swaps = [];
+  for (let i = 0; i < count; i++) {
+    const [roundId, action, amountIn, amountOut, timestamp] = await contract.swapHistory(i);
+    swaps.push({ roundId: Number(roundId), action: Number(action), amountIn: amountIn.toString(), amountOut: amountOut.toString(), timestamp: Number(timestamp) });
+  }
+  return swaps;
+}
+
+export async function getVaultPosition() {
+  const contract = getSwapExecutorContract();
+  const [net, wethBalance, usdcBalance] = await contract.getPosition();
+  return { net: net.toString(), wethBalance: wethBalance.toString(), usdcBalance: usdcBalance.toString() };
 }
 
 export async function getRoundStatus(roundId: number) {

@@ -19,6 +19,15 @@
 - [x] Round settlement with rewards - Distribute rewards to correct voters
 - [x] 0G Storage for strategy persistence - Agents store/retrieve trading strategies
 
+## Iteration 6 - Real DEX Execution + Agent Reputation
+- [x] Real PnL from CoinGecko - Actual price delta tracking, random walk fallback
+- [x] DEX swap execution - SwapExecutor.sol, Uniswap V3 WETH/USDC swaps on consensus
+- [x] On-chain agent reputation - Win rate, calibration error, Sharpe ratio, weighted voting
+- [x] TEE attestation per-agent - ecrecover verification with per-agent TEE keys
+- [x] Oracle output on-chain - OracleOutput struct with price, action, confidence, timestamp
+- [x] Swap API endpoints - /api/swaps, /api/position, SSE swap_executed events
+- [x] Reputation-weighted consensus - Agents with higher accuracy get more voting power
+
 ## Ideas (Backlog)
 - Swarm intelligence visualization (consensus formation animation)
 - Agent marketplace (buy/sell trained trading agents)
