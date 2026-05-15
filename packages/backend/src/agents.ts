@@ -35,6 +35,35 @@ function getTradeHistoryPrompt(agent: AgentName): string {
 
 export function getTradeMemory() { return tradeMemory; }
 
+// Feature 1: Weighted voting - agents with higher win rates get more weight
+// Accepts AgentName or label string (e.g. "Alpha")
+export function getAgentWeight(agentLabel: string): number {
+  const name = agentLabel.toLowerCase() as AgentName;
+  const id: AgentName = (name === "alpha" || name === "beta" || name === "gamma") ? name : "alpha";
+  const trades = tradeMemory[id];
+  if (trades.length < 3) return 1.0;
+  const wins = trades.filter((t) => t.pnlPercent > 0).length;
+  const winRate = wins / trades.length;
+  return 1.0 + (winRate - 0.5) * 2;
+}
+
+export function getWeightedConsensus(decisions: { name: AgentName; decision: AgentDecision }[]): { action: string; reached: boolean; weights: Record<AgentName, number> } {
+  const weights: Record<string, number> = {};
+  const tally: Record<string, number> = { BUY: 0, SELL: 0, HOLD: 0 };
+  let totalWeight = 0;
+  for (const d of decisions) {
+    const w = getAgentWeight(d.name);
+    weights[d.name] = +w.toFixed(3);
+    const weightedConfidence = d.decision.confidence * w;
+    tally[d.decision.action] += weightedConfidence;
+    totalWeight += weightedConfidence;
+  }
+  const threshold = totalWeight * 0.5;
+  const action = tally.BUY >= threshold ? "BUY" : tally.SELL >= threshold ? "SELL" : "HOLD";
+  const reached = tally.BUY >= threshold || tally.SELL >= threshold;
+  return { action, reached, weights: weights as Record<AgentName, number> };
+}
+
 // --- Position Sizing Based on Consensus Strength ---
 export interface PositionSize {
   tier: "WEAK" | "MEDIUM" | "STRONG";

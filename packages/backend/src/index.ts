@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { serve } from "@hono/node-server";
 import { streamSSE } from "hono/streaming";
-import { queryAgent, runAllAgents, AGENT_META, TIMEFRAME_WEIGHTS, recordTradeOutcome, getTradeMemory, checkAndEvolve, getEvolutionLog, analyzeDisagreement, computeRiskScore, computePositionSize, recordConsensusOutcome, generateVerificationProof, type AgentName, type AgentDecision, type TeeProof, type EvolutionEvent, type DisagreementReport, type RiskScore, type VerificationProof, type PositionSize, type TimeframeAnalysis } from "./agents.js";
+import { queryAgent, runAllAgents, AGENT_META, TIMEFRAME_WEIGHTS, recordTradeOutcome, getTradeMemory, checkAndEvolve, getEvolutionLog, analyzeDisagreement, computeRiskScore, computePositionSize, recordConsensusOutcome, generateVerificationProof, getAgentWeight, getWeightedConsensus, type AgentName, type AgentDecision, type TeeProof, type EvolutionEvent, type DisagreementReport, type RiskScore, type VerificationProof, type PositionSize, type TimeframeAnalysis } from "./agents.js";
 import { createRound, submitVote, submitVotes, tryExecute, getRoundStatus, getPerformance } from "./consensus.js";
 
 const app = new Hono();
@@ -30,11 +30,16 @@ interface LeaderboardEntry {
   total: number;
   cumulativePnl: number;
   streak: number;
+  longestStreak: number;
+  consensusMatches: number;
+  soloCorrect: number;
+  recentResults: boolean[]; // last 10 rounds
+  rewards: number; // Feature 4: cumulative tokens earned
 }
 const leaderboard: Record<AgentName, LeaderboardEntry> = {
-  alpha: { agent: "alpha", wins: 0, total: 0, cumulativePnl: 0, streak: 0 },
-  beta: { agent: "beta", wins: 0, total: 0, cumulativePnl: 0, streak: 0 },
-  gamma: { agent: "gamma", wins: 0, total: 0, cumulativePnl: 0, streak: 0 },
+  alpha: { agent: "alpha", wins: 0, total: 0, cumulativePnl: 0, streak: 0, longestStreak: 0, consensusMatches: 0, soloCorrect: 0, recentResults: [], rewards: 0 },
+  beta: { agent: "beta", wins: 0, total: 0, cumulativePnl: 0, streak: 0, longestStreak: 0, consensusMatches: 0, soloCorrect: 0, recentResults: [], rewards: 0 },
+  gamma: { agent: "gamma", wins: 0, total: 0, cumulativePnl: 0, streak: 0, longestStreak: 0, consensusMatches: 0, soloCorrect: 0, recentResults: [], rewards: 0 },
 };
 
 function calculatePnl(action: string): number {
@@ -46,17 +51,65 @@ function calculatePnl(action: string): number {
 
 function updateLeaderboard(decisions: { name: AgentName; decision: AgentDecision }[], consensusAction: string) {
   const pnl = calculatePnl(consensusAction);
+  const profitable = pnl > 0;
+  const REWARD_PER_ROUND = 10;
+  const OUTCOME_BONUS = 5;
+
+  const weighted = getWeightedConsensus(decisions);
+
+  // Determine actual outcome direction based on pnl
+  const actualOutcome = pnl > 0 ? consensusAction : (consensusAction === "BUY" ? "SELL" : consensusAction === "SELL" ? "BUY" : "HOLD");
+
+  const consensusVoters = decisions.filter((d) => d.decision.action === weighted.action);
+  const totalConsensusWeight = consensusVoters.reduce((s, d) => s + getAgentWeight(d.name), 0);
+
+  // Track which agents were correct this round for soloCorrect
+  const agentCorrect: Record<AgentName, boolean> = { alpha: false, beta: false, gamma: false };
+
   for (const d of decisions) {
     const entry = leaderboard[d.name];
     entry.total++;
-    const matchedConsensus = d.decision.action === consensusAction;
+    const matchedConsensus = d.decision.action === weighted.action;
+    if (matchedConsensus) entry.consensusMatches++;
+
     const agentPnl = matchedConsensus ? pnl : -Math.abs(pnl * 0.5);
-    if (agentPnl > 0) { entry.wins++; entry.streak++; } else { entry.streak = 0; }
+    const won = agentPnl > 0;
+    agentCorrect[d.name] = won;
+    if (won) { entry.wins++; entry.streak++; } else { entry.streak = 0; }
+    if (entry.streak > entry.longestStreak) entry.longestStreak = entry.streak;
+
+    entry.recentResults.push(won);
+    if (entry.recentResults.length > 10) entry.recentResults.shift();
+
     entry.cumulativePnl += agentPnl;
     entry.cumulativePnl = +entry.cumulativePnl.toFixed(2);
+
+    // Reward: agents who voted with consensus get proportional share
+    if (profitable && matchedConsensus && totalConsensusWeight > 0) {
+      const share = (getAgentWeight(d.name) / totalConsensusWeight) * REWARD_PER_ROUND;
+      entry.rewards = +(entry.rewards + share).toFixed(2);
+    }
+
+    // Bonus: agent whose vote matched actual outcome
+    if (d.decision.action === actualOutcome) {
+      entry.rewards = +(entry.rewards + OUTCOME_BONUS).toFixed(2);
+    }
+
     recordTradeOutcome(d.name, d.decision.action, agentPnl);
   }
+
+  // soloCorrect: agent was right when others were wrong
+  const agents: AgentName[] = ["alpha", "beta", "gamma"];
+  for (const a of agents) {
+    if (agentCorrect[a]) {
+      const othersWrong = agents.filter((o) => o !== a).every((o) => !agentCorrect[o]);
+      if (othersWrong) leaderboard[a].soloCorrect++;
+    }
+  }
 }
+
+// Feature 5: Strategy persistence CIDs
+const strategyCids: { roundId: number; cid: string; timestamp: number }[] = [];
 
 // Health check
 app.get("/", (c) => c.json({ status: "ok", round: roundHistory.length, agents: 3 }));
@@ -91,28 +144,63 @@ app.post("/round/:id/analyze", async (c) => {
   return c.json({ roundId, decisions, consensusReached: executed });
 });
 
-// Dynamic market data using sine wave + noise for realistic price movement
-function getMarketData() {
+// Feature 2: Real market data from CoinGecko, fallback to simulated
+let cachedMarketData: { price: number; change24h: number; volume24h?: number; timestamp: number } | null = null;
+let lastFetchTime = 0;
+
+async function fetchRealMarketData(): Promise<{ price: number; change24h: number; volume24h?: number } | null> {
+  if (Date.now() - lastFetchTime < 30000 && cachedMarketData) return cachedMarketData;
+  try {
+    const res = await fetch("https://api.coingecko.com/api/v3/simple/price?ids=ethereum&vs_currencies=usd&include_24hr_change=true&include_24hr_vol=true");
+    if (!res.ok) return null;
+    const data = await res.json() as any;
+    const price = data.ethereum?.usd;
+    const change24h = data.ethereum?.usd_24h_change;
+    const volume24h = data.ethereum?.usd_24h_vol;
+    if (price && change24h !== undefined) {
+      cachedMarketData = { price, change24h: +change24h.toFixed(2), volume24h, timestamp: Date.now() };
+      lastFetchTime = Date.now();
+      return cachedMarketData;
+    }
+    return null;
+  } catch { return null; }
+}
+
+function getSimulatedMarketData() {
   const basePrice = 3400 + Math.sin(Date.now() / 60000) * 100;
   const noise = (Math.random() - 0.5) * 50;
   return {
     price: Math.round((basePrice + noise) * 100) / 100,
     change24h: Math.round((Math.sin(Date.now() / 120000) * 3 + noise / 100) * 100) / 100,
-    rsi: Math.round(50 + Math.sin(Date.now() / 90000) * 20 + Math.random() * 10),
-    volume: Math.random() > 0.5 ? "above_average" : "below_average",
-    timestamp: Date.now(),
   };
 }
 
-function marketDataToPrompt(md: ReturnType<typeof getMarketData>): string {
+async function getMarketData() {
+  const real = await fetchRealMarketData();
+  const { price, change24h } = real || getSimulatedMarketData();
+  const rsi = real ? 50 + Math.round(change24h * 2) : Math.round(50 + Math.sin(Date.now() / 90000) * 20 + Math.random() * 10);
+  const volume = real && (real as any).volume24h
+    ? ((real as any).volume24h > 20000000000 ? "above_average" as const : "below_average" as const)
+    : (Math.random() > 0.5 ? "above_average" as const : "below_average" as const);
+  return {
+    price,
+    change24h,
+    rsi: Math.max(0, Math.min(100, rsi)),
+    volume,
+    timestamp: Date.now(),
+    source: real ? "coingecko" as const : "simulated" as const,
+  };
+}
+
+function marketDataToPrompt(md: Awaited<ReturnType<typeof getMarketData>>): string {
   const changeSign = md.change24h >= 0 ? "+" : "";
-  return `ETH/USD: $${md.price.toLocaleString()} | 24h change: ${changeSign}${md.change24h}% | RSI(14): ${md.rsi} | Volume: ${md.volume} | Time: ${new Date(md.timestamp).toISOString()}`;
+  return `ETH/USD: $${md.price.toLocaleString()} | 24h change: ${changeSign}${md.change24h}% | RSI(14): ${md.rsi} | Volume: ${md.volume} | Source: ${md.source} | Time: ${new Date(md.timestamp).toISOString()}`;
 }
 
 // SSE endpoint - streams agent reasoning in real-time WITH on-chain transactions
 app.get("/stream/:roundId", (c) => {
   return streamSSE(c, async (stream) => {
-    const md = getMarketData();
+    const md = await getMarketData();
     const marketData = marketDataToPrompt(md);
     await stream.writeSSE({ data: JSON.stringify({ type: "market_data", data: md }), event: "market" });
 
@@ -178,11 +266,9 @@ app.get("/stream/:roundId", (c) => {
     }
 
     // 3. Execute consensus on-chain AFTER all agents vote
-    const actions = decisions.map((d) => d.decision.action);
-    const buyCount = actions.filter((a) => a === "BUY").length;
-    const sellCount = actions.filter((a) => a === "SELL").length;
-    const reached = buyCount >= 2 || sellCount >= 2;
-    const finalAction = buyCount >= 2 ? "BUY" : sellCount >= 2 ? "SELL" : "HOLD";
+    const weighted = getWeightedConsensus(decisions);
+    const reached = weighted.reached;
+    const finalAction = weighted.action;
 
     let executeTxSuccess = false;
     let executeTxHash = "";
@@ -263,6 +349,7 @@ app.get("/stream/:roundId", (c) => {
         consensus: { reached, action: finalAction },
       });
       const cid = await storeReasoningTrace(roundTrace);
+      strategyCids.push({ roundId: onChainRoundId, cid, timestamp: Date.now() });
       await stream.writeSSE({ data: JSON.stringify({ type: "storage", cid, roundId: onChainRoundId }), event: "storage" });
     } catch (err: any) {
       await stream.writeSSE({ data: JSON.stringify({ type: "storage_error", error: err.message }), event: "storage" });
@@ -314,18 +401,34 @@ app.get("/leaderboard", async (c) => {
     onChainPerf = perf.map((p) => ({ pnl: p.pnl, votes: p.votes }));
   } catch { onChainPerf = agents.map(() => ({ pnl: 0, votes: 0 })); }
 
-  const ranked = agents.map((a, i) => ({
-    agent: a,
-    label: AGENT_META[a].label,
-    strategy: AGENT_META[a].strategy,
-    color: AGENT_META[a].color,
-    winRate: leaderboard[a].total > 0 ? +((leaderboard[a].wins / leaderboard[a].total) * 100).toFixed(1) : 0,
-    wins: leaderboard[a].wins,
-    total: onChainPerf[i].votes || leaderboard[a].total,
-    cumulativePnl: onChainPerf[i].pnl || leaderboard[a].cumulativePnl,
-    streak: leaderboard[a].streak,
-    recentTrades: getTradeMemory()[a].slice(-3),
-  })).sort((a, b) => b.cumulativePnl - a.cumulativePnl);
+  const ranked = agents.map((a, i) => {
+    const entry = leaderboard[a];
+    const winRate = entry.total > 0 ? +((entry.wins / entry.total) * 100).toFixed(1) : 0;
+    // Performance trend: compare last 5 to previous 5
+    const recent = entry.recentResults;
+    const last5 = recent.slice(-5).filter(Boolean).length;
+    const prev5 = recent.slice(-10, -5).filter(Boolean).length;
+    const trend = recent.length < 6 ? "stable" : last5 > prev5 ? "improving" : last5 < prev5 ? "declining" : "stable";
+
+    return {
+      agent: a,
+      label: AGENT_META[a].label,
+      strategy: AGENT_META[a].strategy,
+      color: AGENT_META[a].color,
+      winRate,
+      wins: entry.wins,
+      total: onChainPerf[i].votes || entry.total,
+      cumulativePnl: onChainPerf[i].pnl || entry.cumulativePnl,
+      streak: entry.streak,
+      longestStreak: entry.longestStreak,
+      consensusMatches: entry.consensusMatches,
+      soloCorrect: entry.soloCorrect,
+      trend,
+      rewards: entry.rewards,
+      weight: +getAgentWeight(a).toFixed(3),
+      recentTrades: getTradeMemory()[a].slice(-3),
+    };
+  }).sort((a, b) => b.cumulativePnl - a.cumulativePnl);
   return c.json(ranked);
 });
 
@@ -373,6 +476,11 @@ app.get("/backtest", (c) => {
       totalRounds: 20,
     },
   });
+});
+
+// Feature 5: Strategy persistence - last 10 stored CIDs
+app.get("/strategies", (c) => {
+  return c.json(strategyCids.slice(-10).reverse());
 });
 
 serve({ fetch: app.fetch, port: 3001 }, (info) => {
