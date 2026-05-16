@@ -7,16 +7,29 @@ build/
 .env.local
 *.log
 .DS_Store
-cache/
-broadcast/
-# Research/planning files (not for judges)
+
+# Foundry artifacts
+packages/contracts/broadcast/
+packages/contracts/cache/
+packages/contracts/lib/
+
+# Scripts (internal tooling)
+scripts/
+
+# Vercel
+.vercel/
+
+# Internal docs (not for submission)
+DEMO-SCRIPT.md
+SUBMISSION.md
+DEPLOY-STATUS.md
+BUILD-PIPELINE.md
+CRITIC-*.md
+FEEDBACK.md
+E2E-PROOF.md
+
+# Research/planning
 research/
 progress/
 *.har
 submission-cookies.json
-# Internal docs
-BUILD-PIPELINE.md
-DEPLOY-STATUS.md
-CRITIC-*.md
-
-lib/
